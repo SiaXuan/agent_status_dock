@@ -1,0 +1,91 @@
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+  -webkit-user-select: none;
+  user-select: none;
+}
+/* Browser preview without Electron: give the transparent page a desktop-ish backdrop. */
+body.mock { background: #6E7F94; }
+[hidden] { display: none !important; }
+
+#world { position: fixed; inset: 0; }
+
+#tip {
+  position: fixed;
+  pointer-events: none;
+  transform: translate(-50%, -100%);
+  background: #FFFDF7;
+  color: #1E2433;
+  border-radius: 10px;
+  padding: 6px 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .18);
+  max-width: 340px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#tip .muted, #card .muted { color: #6B6A65; }
+
+#card {
+  position: fixed;
+  width: 300px;
+  box-sizing: border-box;
+  background: #FFFDF7;
+  color: #1E2433;
+  border-radius: 16px;
+  padding: 12px 14px 10px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .28);
+  font-size: 13px;
+  line-height: 1.5;
+}
+#card .hd { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+#card .hd b { font-weight: 600; }
+#card .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+#card .x {
+  margin-left: auto; border: none; background: transparent; font-size: 18px; line-height: 1;
+  color: #6B6A65; cursor: pointer; padding: 2px 4px; border-radius: 6px;
+}
+#card .x:hover { background: rgba(0, 0, 0, .06); }
+#card .ask { font-weight: 600; margin: 2px 0 6px; }
+#card .cmd {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  background: #F1EEE6;
+  border-radius: 8px;
+  font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 120px;
+  overflow: auto;
+  -webkit-user-select: text;
+  user-select: text;
+}
+#card .cmd.danger { background: #FCEBEB; color: #A32D2D; }
+#card .row { display: flex; gap: 8px; }
+#card .row button {
+  flex: 1;
+  font: inherit;
+  font-weight: 600;
+  padding: 8px 0;
+  border-radius: 10px;
+  cursor: pointer;
+  border: 1.5px solid #1E2433;
+  position: relative;
+  overflow: hidden;
+}
+#card .deny { background: #FFFDF7; color: #1E2433; }
+#card .allow { background: #FFFDF7; color: #1E2433; }
+#card .allow .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: #8CC63F; pointer-events: none; }
+#card .allow span { position: relative; }
+#card .foot { font-size: 11px; color: #6B6A65; margin-top: 8px; }
+#card .st { margin-bottom: 4px; word-break: break-all; }
+#card .msg { color: #44443F; font-size: 12px; margin-bottom: 6px; max-height: 80px; overflow: hidden; }
+#card .small { font-size: 11px; }
+#card .links { margin-top: 8px; display: flex; gap: 10px; }
+#card .link { border: none; background: transparent; color: #2B78AE; font: inherit; font-size: 12px; padding: 0; cursor: pointer; }
+#card .link:hover { text-decoration: underline; }
