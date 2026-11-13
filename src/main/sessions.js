@@ -96,6 +96,9 @@ export class SessionStore extends EventEmitter {
         lastEventAt: Date.now(),
         tool: null,
         message: "",
+        task: "",
+        reply: "",
+        turnStart: 0,
         pending: null,
         subagents: new Map(),
       };
@@ -124,6 +127,9 @@ export class SessionStore extends EventEmitter {
       case "UserPromptSubmit":
         s.pending = null;
         s.message = trim(ev.prompt);
+        s.task = trim(ev.prompt, 400);
+        s.reply = "";
+        s.turnStart = Date.now();
         this.setState(s, "think");
         break;
       case "PreToolUse":
@@ -158,7 +164,11 @@ export class SessionStore extends EventEmitter {
       }
       case "Stop":
         s.pending = null;
-        if (ev.last_assistant_message) s.message = trim(ev.last_assistant_message);
+        if (ev.last_assistant_message) {
+          s.message = trim(ev.last_assistant_message);
+          s.reply = trim(ev.last_assistant_message, 400);
+        }
+        s.turnStart = 0;
         this.setState(s, "done");
         break;
       case "StopFailure":
@@ -304,6 +314,10 @@ export class SessionStore extends EventEmitter {
         stateSince: s.stateSince,
         tool: s.tool,
         message: s.message,
+        task: s.task,
+        reply: s.reply,
+        turnStart: s.turnStart,
+        createdAt: s.createdAt,
         pending: s.pending ? { ...s.pending } : null,
         subagents: [...s.subagents.values()],
       }));
