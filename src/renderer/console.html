@@ -9,30 +9,36 @@
 <body>
 <div class="panel" id="panel">
   <header class="bar">
-    <div id="lights" class="lights"></div>
+    <div id="chips" class="chips"></div>
     <span class="spacer"></span>
-    <span class="info" title="花费按 API 价格折算，订阅套餐不会按这个扣费。&#10;重置时间根据最近的使用记录估算。&#10;圆环：5 小时窗口已过去的时间；柱子：今天每小时的花费；彩条：今天的花费构成。">i</span>
-    <button id="toMini" class="icon" title="收成小条">–</button>
+    <span class="info" id="info">i</span>
+    <button id="toMini" class="icon" data-tip-text="收成小条">–</button>
   </header>
   <section class="hero">
     <div class="ring-wrap" id="winRing">
       <svg viewBox="0 0 64 64" class="ring"><circle class="bg" cx="32" cy="32" r="27"></circle><circle class="fg" id="winArc" cx="32" cy="32" r="27"></circle></svg>
-      <div class="ring-center"><b id="winLeft">--</b><small>后重置</small></div>
+      <div class="ring-center"><b id="winMain">--</b><small id="winSub">后重置</small></div>
     </div>
     <div class="hero-right">
-      <div class="money"><b id="winCost">—</b><small>本窗口</small><span class="today" id="todayCost"></span></div>
+      <div class="money">
+        <span class="stat" id="statWin"><b id="winCost">—</b><small>这 5 小时</small></span>
+        <span class="stat" id="statToday"><b id="todayCost">—</b><small>今天</small></span>
+        <span class="tag" id="apiTag">API 价</span>
+      </div>
       <div class="bars" id="bars"></div>
       <div class="split" id="split"><i class="s-out"></i><i class="s-cr"></i><i class="s-cw"></i><i class="s-in"></i></div>
+      <div class="legend" id="legend"></div>
     </div>
   </section>
   <ul id="list" class="list"></ul>
 </div>
-<div class="pill" id="pill" title="点一下展开，按住可以拖动">
-  <div id="pillLights" class="lights"></div>
+<div class="pill" id="pill" data-tip-text="点一下展开，按住可以拖动">
+  <div id="pillChips" class="chips"></div>
   <svg viewBox="0 0 20 20" class="pring"><circle class="bg" cx="10" cy="10" r="7.5"></circle><circle class="fg" id="pillArc" cx="10" cy="10" r="7.5"></circle></svg>
   <span id="pillLeft" class="pval"></span>
   <span id="pillCost" class="pval dim"></span>
 </div>
+<div class="tip" id="tip" role="tooltip"></div>
 <script src="mock.js"></script>
 <script src="pets.js"></script>
 <script src="console.js"></script>

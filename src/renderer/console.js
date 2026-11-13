@@ -1,6 +1,6 @@
 // Floating console. Full mode: a ring for the 5-hour window, today's hourly cost bars, a cost-mix bar,
 // and one compact row per session (status lamp, context ring, cost). Mini mode: a translucent pill with
-// the status lights and the window ring. Details live in hover tooltips instead of on screen.
+// a per-state summary and the window ring. States are symbols, not colors; details live in tooltips.
 (function () {
   "use strict";
   const Pets = window.Pets;
@@ -12,10 +12,9 @@
     spawn: "刚上线", idle: "待命", think: "思考中", busy: "干活中", wait: "等你回复", alert: "等你批准",
     compact: "压缩上下文", done: "完成了", sleep: "睡着了", faint: "出错了", leave: "下线",
   };
-  const STATE_COLOR = {
-    alert: "#E4572E", wait: "#F2B134", faint: "#A32D2D", busy: "#4BA3D9", compact: "#3FA58F",
-    think: "#8A6FC2", done: "#8CC63F", spawn: "#9DB4C8", idle: "#9DB4C8", sleep: "#A3A19A", leave: "#A3A19A",
-  };
+  // States are shown as symbols, never as colors (colors belong to the pets themselves).
+  const STATE_GLYPH = { alert: "!", wait: "?", faint: "×", busy: "", compact: "≋", think: "…", done: "✓", sleep: "z", spawn: "·", idle: "·", leave: "·" };
+  const CHIP_ORDER = ["alert", "wait", "faint", "busy", "compact", "think", "done", "sleep", "idle"];
   const STATE_ORDER = { alert: 0, wait: 1, faint: 2, busy: 3, compact: 3, think: 4, spawn: 5, idle: 5, done: 6, sleep: 7, leave: 8 };
   const HOUR = 3600_000;
   const RING_C = 2 * Math.PI * 27;
@@ -38,7 +37,13 @@
     return m ? m[1][0].toUpperCase() + m[1].slice(1) + " " + m[2] + (m[3] ? "." + m[3] : "") : id || "";
   }
   const live = () => sessions.filter((s) => s.state !== "leave").sort((a, b) => (STATE_ORDER[a.state] ?? 9) - (STATE_ORDER[b.state] ?? 9) || (a.createdAt || 0) - (b.createdAt || 0));
-  const pulseClass = (state) => (state === "alert" ? "pulse" : state === "wait" ? "slow" : "");
+  const chipState = (st) => (st === "spawn" ? "idle" : st);
+  function setBadge(b, state) {
+    const st = chipState(state);
+    b.className = "badge " + st;
+    b.textContent = STATE_GLYPH[st] ?? "·";
+    tip(b, STATE_LABEL[state] || state);
+  }
 
   function el(tag, cls) {
     const e = document.createElement(tag);
@@ -51,43 +56,115 @@
     return e;
   }
 
-  // ---------- status lights (header and pill) ----------
-  function renderLights(container) {
-    const items = live();
-    while (container.children.length > items.length) container.lastChild.remove();
-    while (container.children.length < items.length) {
-      const d = el("i", "light");
-      d.addEventListener("click", (e) => { e.stopPropagation(); if (d.dataset.id) bridge.focusPet(d.dataset.id); });
-      container.append(d);
+  // ---------- state summary chips (header and pill): symbol + how many sessions are in that state ----------
+  function renderChips(container) {
+    const groups = new Map();
+    for (const s of live()) {
+      const st = chipState(s.state);
+      if (!groups.has(st)) groups.set(st, []);
+      groups.get(st).push(s);
     }
-    items.forEach((s, i) => {
-      const d = container.children[i];
-      d.dataset.id = s.id;
-      d.className = "light " + pulseClass(s.state);
-      d.style.setProperty("--c", STATE_COLOR[s.state] || "#A3A19A");
-      d.title = `${s.project} · ${STATE_LABEL[s.state] || s.state}`;
-    });
+    container.replaceChildren();
+    for (const st of CHIP_ORDER) {
+      const list = groups.get(st);
+      if (!list) continue;
+      const chip = el("span", "chip" + (st === "alert" || st === "wait" ? " go" : ""));
+      const b = el("i");
+      setBadge(b, st);
+      chip.append(b, document.createTextNode(String(list.length)));
+      chip.dataset.tip = `${STATE_LABEL[st]}：${list.map((s) => s.project).join("、")}` + (st === "alert" || st === "wait" ? "\n点一下去处理" : "");
+      if (st === "alert" || st === "wait") chip.addEventListener("click", (e) => { e.stopPropagation(); bridge.focusPet(list[0].id); });
+      container.append(chip);
+    }
   }
 
-  // ---------- window ring, hourly bars, cost mix ----------
+  // ---------- hover explanations: instant, and kept inside this small window ----------
+  const tipEl = $("tip");
+  function tip(node, text) { node.dataset.tip = text; }
+  let tipFor = null;
+  function placeTip(e) {
+    const w = tipEl.offsetWidth, h = tipEl.offsetHeight, vw = window.innerWidth, vh = window.innerHeight;
+    let x = e.clientX + 12, y = e.clientY + 14;
+    if (x + w > vw - 6) x = Math.max(6, vw - 6 - w);
+    if (y + h > vh - 6) y = Math.max(6, e.clientY - 10 - h);
+    tipEl.style.left = x + "px";
+    tipEl.style.top = y + "px";
+  }
+  document.addEventListener("mouseover", (e) => {
+    const node = e.target.closest && e.target.closest("[data-tip],[data-tip-text]");
+    if (!node) { tipEl.classList.remove("on"); tipFor = null; return; }
+    tipFor = node;
+    tipEl.textContent = node.dataset.tip || node.dataset.tipText;
+    tipEl.classList.add("on");
+    placeTip(e);
+  });
+  document.addEventListener("mousemove", (e) => { if (tipFor) placeTip(e); });
+  document.addEventListener("mouseleave", () => { tipEl.classList.remove("on"); tipFor = null; });
+
+  const clock = (ms) => new Date(ms).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+  const ago = (ms) => { const m = Math.round(ms / 60000); return m < 1 ? "刚刚" : m < 60 ? `${m} 分钟前` : `${Math.floor(m / 60)} 小时 ${m % 60} 分前`; };
+
+  // What each slice of the cost-mix bar is, in plain words.
+  const MIX = [
+    ["out", "输出", "模型写的回复、代码和思考"],
+    ["cr", "缓存读取", "每轮重读的对话和文件"],
+    ["cw", "缓存写入", "新进上下文的内容"],
+    ["in", "输入", "没走缓存的输入"],
+  ];
+  const SHORT = { out: "输出", cr: "缓存读", cw: "缓存写", in: "输入" };
+  $("legend").replaceChildren(...MIX.map(([k]) => {
+    const name = SHORT[k];
+    const it = el("span");
+    const sw = el("i", "s-" + k);
+    const v = el("b");
+    v.id = "lg-" + k;
+    it.append(sw, document.createTextNode(name + " "), v);
+    return it;
+  }));
+
+  tip($("info"), "转圈 干活 · … 思考 · ? 等回复 · ! 等批准\n✓ 完成 · z 睡着 · × 出错 · ≋ 压缩");
+  tip($("apiTag"), "按 API 价格折算，不是套餐扣费");
+
+  // ---------- plan usage ring, cost lines, hourly bars, cost mix ----------
+  function setRing(arc, circ, frac, level) {
+    arc.setAttribute("stroke-dasharray", circ);
+    arc.setAttribute("stroke-dashoffset", circ * (1 - Math.max(0, Math.min(1, frac))));
+    arc.classList.toggle("warn", level === "warn");
+    arc.classList.toggle("alert", level === "alert");
+  }
   function renderHero() {
     const now = Date.now();
     const b = usage && usage.block;
-    const frac = b ? Math.min(1, (now - b.start) / (5 * HOUR)) : 0;
-    $("winArc").setAttribute("stroke-dasharray", RING_C);
-    $("winArc").setAttribute("stroke-dashoffset", RING_C * (1 - frac));
-    $("pillArc").setAttribute("stroke-dasharray", PILL_C);
-    $("pillArc").setAttribute("stroke-dashoffset", PILL_C * (1 - frac));
-    $("winLeft").textContent = b ? fmtLeft(b.end - now) : "--";
-    $("pillLeft").textContent = b ? fmtLeft(b.end - now) : "--";
-    $("winRing").title = b
-      ? `5 小时窗口（估算）\n${new Date(b.start).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })} 开始，${new Date(b.end).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })} 重置\n本窗口 ${fmtCost(b.cost)} · ${fmtTokens(b.tokens)} tokens`
-      : "当前没有进行中的 5 小时窗口";
+    const plan = usage && usage.plan;
+    const pw = plan && plan.windows.find((w) => w.key === "five_hour" && w.resetsAt > now);
+    const ring = $("winRing").querySelector(".ring");
+    if (pw) {
+      const level = pw.pct >= 95 ? "alert" : pw.pct >= 80 ? "warn" : "";
+      ring.classList.remove("time");
+      setRing($("winArc"), RING_C, pw.pct / 100, level);
+      setRing($("pillArc"), PILL_C, pw.pct / 100, level);
+      $("winMain").textContent = Math.round(pw.pct) + "%";
+      $("winSub").textContent = "额度已用";
+      $("pillLeft").textContent = Math.round(pw.pct) + "%";
+      const others = plan.windows.filter((w) => w !== pw).map((w) => `${w.label} ${Math.round(w.pct)}%`);
+      tip($("winRing"), [`${clock(pw.resetsAt)} 重置`, ...others, `${ago(now - plan.fetchedAt)}更新`].join("\n"));
+    } else {
+      const frac = b ? (now - b.start) / (5 * HOUR) : 0;
+      ring.classList.add("time");
+      setRing($("winArc"), RING_C, frac, "");
+      setRing($("pillArc"), PILL_C, frac, "");
+      $("winMain").textContent = b ? fmtLeft(b.end - now) : "--";
+      $("winSub").textContent = b ? "后重置" : "未开始";
+      $("pillLeft").textContent = b ? fmtLeft(b.end - now) : "--";
+      tip($("winRing"), b ? `约 ${clock(b.end)} 重置` : "最近 5 小时没有用量");
+    }
     if (!usage) return;
-    $("winCost").textContent = b ? fmtCost(b.cost) : "$0";
     const t = usage.today;
-    $("todayCost").textContent = "今天 " + fmtCost(t.cost);
+    $("winCost").textContent = b ? fmtCost(b.cost) : "$0";
+    $("todayCost").textContent = fmtCost(t.cost);
     $("pillCost").textContent = "今天 " + fmtCost(t.cost);
+    tip($("statWin"), `${fmtTokens(b ? b.tokens : 0)} tokens`);
+    tip($("statToday"), `${fmtTokens(t.tokens)} tokens`);
 
     const bars = $("bars");
     if (bars.children.length !== 24) {
@@ -101,16 +178,21 @@
       const bar = bars.children[h];
       bar.style.height = Math.max(2, ((hours[h] || 0) / max) * 26) + "px";
       bar.className = h === nowH ? "now" : "";
-      bar.title = `${String(h).padStart(2, "0")}:00  ${fmtCost(hours[h] || 0)}`;
+      tip(bar, `${String(h).padStart(2, "0")}:00  ${fmtCost(hours[h] || 0)}`);
     }
 
     const by = t.costBy || { out: 0, cr: 0, cw: 0, in: 0 };
+    const tok = { out: t.out, cr: t.cr, cw: t.cw, in: t.in };
     const total = by.out + by.cr + by.cw + by.in || 1;
     const split = $("split");
-    [["out", "输出"], ["cr", "缓存读取"], ["cw", "缓存写入"], ["in", "输入"]].forEach(([k], i) => {
+    MIX.forEach(([k, name, what], i) => {
+      const pct = Math.round((by[k] / total) * 100);
       split.children[i].style.width = (by[k] / total) * 100 + "%";
+      const text = `${name} ${fmtCost(by[k])} · ${fmtTokens(tok[k])} tokens\n${what}`;
+      tip(split.children[i], text);
+      tip($("lg-" + k).parentNode, text);
+      $("lg-" + k).textContent = pct + "%";
     });
-    split.title = `今天的花费构成\n输出 ${fmtCost(by.out)} · ${fmtTokens(t.out)}\n缓存读取 ${fmtCost(by.cr)} · ${fmtTokens(t.cr)}\n缓存写入 ${fmtCost(by.cw)} · ${fmtTokens(t.cw)}\n输入 ${fmtCost(by.in)} · ${fmtTokens(t.in)}`;
   }
 
   // ---------- session rows ----------
@@ -118,7 +200,7 @@
     const li = el("li", "row");
     const avw = el("div", "avw");
     const canvas = el("canvas", "av");
-    const lamp = el("i", "lamp");
+    const lamp = el("i", "badge");
     avw.append(canvas, lamp);
     const txt = el("div", "txt");
     const name = el("b", "name");
@@ -157,13 +239,13 @@
       if (list.children[i] !== r.li) list.insertBefore(r.li, list.children[i] || null);
       const u = usage && usage.sessions[s.id];
       r.li.className = "row st-" + s.state;
-      r.lamp.className = "lamp " + pulseClass(s.state);
-      r.lamp.style.setProperty("--c", STATE_COLOR[s.state] || "#A3A19A");
+      setBadge(r.lamp, s.state);
       r.name.textContent = s.project;
       r.task.textContent = s.task || (u && u.lastPrompt) || (u && u.title) || STATE_LABEL[s.state] || "";
       const frac = u ? Math.min(1, u.context / (u.window || 1_000_000)) : 0;
       r.arc.setAttribute("stroke-dashoffset", CTX_C * (1 - frac));
-      r.ring.style.setProperty("--cc", frac > 0.8 ? "#E4572E" : frac > 0.5 ? "#F2B134" : "#4BA3D9");
+      // Neutral until the context is filling up; amber past half, red past 80%.
+      r.ring.style.setProperty("--cc", frac > 0.8 ? "var(--alert)" : frac > 0.5 ? "var(--warn)" : "var(--ring)");
       r.cost.textContent = u ? fmtCost(u.cost) : "";
       const lines = [`${s.project}${u && u.title ? " · " + u.title : ""}`, STATE_LABEL[s.state] || s.state];
       if (s.state === "alert" && s.pending) lines[1] += `：${s.pending.toolName} ${s.pending.summary || ""}（点一下去批准）`;
@@ -174,15 +256,15 @@
       if (u) lines.push(`${modelName(u.model)} · ${fmtTokens(u.tokens)} tokens · ${fmtCost(u.cost)}`, `上下文 ${fmtTokens(u.context)} / ${fmtTokens(u.window)}（${Math.round(frac * 100)}%）`);
       if (s.turnStart && ["think", "busy", "compact", "alert", "wait"].includes(s.state)) lines.push("本轮 " + fmtTimer(Date.now() - s.turnStart));
       if (s.subagents && s.subagents.length) lines.push(`subagent ×${s.subagents.length}`);
-      r.li.title = lines.join("\n");
+      tip(r.li, lines.join("\n"));
       r.ring.setAttribute("aria-label", `上下文 ${Math.round(frac * 100)}%`);
     });
     for (const [id, r] of rows) if (!seen.has(id)) { r.li.remove(); rows.delete(id); }
   }
 
   function renderAll() {
-    renderLights($("lights"));
-    renderLights($("pillLights"));
+    renderChips($("chips"));
+    renderChips($("pillChips"));
     renderHero();
     renderRows();
     if (mode === "mini") requestPillSize();
@@ -204,7 +286,7 @@
     const pill = $("pill");
     let start = null;
     pill.addEventListener("pointerdown", (e) => {
-      if (e.target.classList.contains("light")) return;
+      if (e.target.closest(".chip.go")) return;
       start = { x: e.screenX, y: e.screenY, moved: false };
       pill.setPointerCapture(e.pointerId);
       if (bridge.consoleDrag) bridge.consoleDrag("start", 0, 0);
@@ -249,7 +331,7 @@
       r.ctx.setTransform(1, 0, 0, 1, 0, 0);
       r.ctx.clearRect(0, 0, r.canvas.width, r.canvas.height);
       const st = s.state === "spawn" || s.state === "leave" ? "idle" : s.state;
-      Pets.renderCreature(r.ctx, r.inst, T, dt, { st, bubble: null, stT: (Date.now() - s.stateSince) / 1000, sid: s.state + ":" + s.stateSince, cursor: null, pr, parts: NO_PARTICLES, noBubbles: true });
+      Pets.renderCreature(r.ctx, r.inst, T, dt, { st, bubble: null, stT: (Date.now() - s.stateSince) / 1000, sid: s.state + ":" + s.stateSince, cursor: null, pr, parts: NO_PARTICLES, noBubbles: true, noProps: true });
     }
   }
 

@@ -34,6 +34,8 @@
           }),
         },
         block: { start: Math.floor(now / 3600_000) * 3600_000 - 2 * 3600_000, end: Math.floor(now / 3600_000) * 3600_000 + 3 * 3600_000, tokens: 41_200_000, cost: 14.82 },
+        // Open console.html?plan to preview the console with a plan-usage reading from Claude Code.
+        plan: location.search.includes("plan") ? { fetchedAt: now - 12 * 60_000, windows: [{ key: "five_hour", label: "5 小时额度", pct: 59, resetsAt: Math.floor(now / 3600_000) * 3600_000 + 3 * 3600_000 }] } : null,
         sessions: {
           a: { model: "claude-opus-5-5", tokens: 12_300_000, cost: 4.21, context: 120_000 },
           b: { model: "claude-opus-5-5", tokens: 28_800_000, cost: 9.75, context: 410_000 },
