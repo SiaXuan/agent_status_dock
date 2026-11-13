@@ -183,10 +183,37 @@ export function summarize(messages, meta = new Map(), now = Date.now()) {
   return { at: now, today, block: block && now < block.end ? block : null, sessions };
 }
 
+// Claude Code keeps the last plan-usage reading it fetched (the numbers behind /usage) in ~/.claude.json.
+// It only refreshes when Claude Code itself asks for it, so the reading carries its age, and a reading
+// whose window has already reset says nothing about the current window.
+const PLAN_WINDOWS = [
+  ["five_hour", "5 小时额度"],
+  ["seven_day", "每周额度"],
+  ["seven_day_opus", "每周 Opus 额度"],
+  ["seven_day_sonnet", "每周 Sonnet 额度"],
+];
+export function planFromState(state, now = Date.now()) {
+  const c = state && state.cachedUsageUtilization;
+  const u = c && c.utilization;
+  if (!u || !c.fetchedAtMs) return null;
+  const windows = [];
+  for (const [key, label] of PLAN_WINDOWS) {
+    const w = u[key];
+    if (!w || typeof w.utilization !== "number") continue;
+    const resetsAt = Date.parse(w.resets_at) || 0;
+    if (resetsAt <= now) continue;
+    windows.push({ key, label, pct: w.utilization, resetsAt });
+  }
+  return windows.length ? { fetchedAt: c.fetchedAtMs, windows } : null;
+}
+
 export class UsageTracker extends EventEmitter {
-  constructor({ root = path.join(os.homedir(), ".claude", "projects") } = {}) {
+  constructor({ root = path.join(os.homedir(), ".claude", "projects"), statePath = path.join(os.homedir(), ".claude.json") } = {}) {
     super();
     this.root = root;
+    this.statePath = statePath;
+    this.stateMtime = 0;
+    this.planState = null;
     this.files = new Map();
     this.messages = new Map();
     this.meta = new Map();
@@ -286,12 +313,26 @@ export class UsageTracker extends EventEmitter {
     return changed;
   }
 
+  async readPlan() {
+    try {
+      const st = await fsp.stat(this.statePath);
+      if (st.mtimeMs === this.stateMtime) return;
+      this.stateMtime = st.mtimeMs;
+      const d = JSON.parse(await fsp.readFile(this.statePath, "utf8"));
+      this.planState = { cachedUsageUtilization: d.cachedUsageUtilization || null };
+    } catch {
+      /* missing or mid-write; keep the previous reading */
+    }
+  }
+
   async tick() {
     if (this.busy) return;
     this.busy = true;
     try {
       for (const [p, st] of await this.listFiles()) await this.readNew(p, st);
+      await this.readPlan();
       this.latest = summarize(this.messages.values(), this.meta);
+      this.latest.plan = planFromState(this.planState, this.latest.at);
       this.emit("change", this.latest);
     } catch (err) {
       console.error("[agent-board] usage scan failed:", err.message);
