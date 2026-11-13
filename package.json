@@ -1,0 +1,19 @@
+{
+  "name": "agent-board",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Desktop pets that show what your coding agents are doing and let you approve their actions.",
+  "type": "module",
+  "main": "src/main/main.js",
+  "scripts": {
+    "start": "electron .",
+    "dev": "AGENT_BOARD_DEBUG=1 electron .",
+    "sim": "node scripts/sim.mjs",
+    "hooks:print": "node scripts/hooks.mjs print",
+    "hooks:install": "node scripts/hooks.mjs install",
+    "hooks:uninstall": "node scripts/hooks.mjs uninstall"
+  },
+  "devDependencies": {
+    "electron": "45.2.3"
+  }
+}
