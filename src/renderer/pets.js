@@ -116,6 +116,12 @@
     else if (st === "puff") { P.pt = 1; P.shx = s(t * 30) * .8; P.earT = 1.15; P.mode = "shock"; P.arms = [1.6, 1.6]; P.mouth = "zig"; }
     else if (st === "faint") { P.fall = 1; P.mode = "dizzy"; P.arms = [.25, .25]; P.earT = .9; P.mouth = "wavy"; P.stalks = [-.9, .9]; }
     else if (st === "leave") { if (stT < .5) { wave(P, sp, t); P.mode = "happy"; P.mouth = "smile"; } }
+    // Carried by the cursor: dangles and kicks, swinging with the drag.
+    else if (st === "held") { P.tilt = I.swing || 0; P.arms = [2.75 + s(t * 9) * .15, 2.75 - s(t * 9) * .15]; P.step = true; P.mouth = "o"; P.earT = .05; P.stalks = [s(t * 7) * .4, -s(t * 7) * .4]; }
+    // Thrown: tumbles through the air.
+    else if (st === "fly") { P.spin = I.spin || 0; P.arms = [2.4, 2.4]; P.mode = "effort"; P.mouth = "open"; P.earT = 1; P.pt = .3; }
+    // Just landed: squash, then pop back.
+    else if (st === "land") { const q = clamp01(stT / .35), b = Math.sin(q * Math.PI); P.sx = 1 + .28 * b; P.sy = 1 - .25 * b; P.mode = "closed"; P.mouth = "flat"; }
 
     if (st === "busy") {
       if (k === "fe") { P.armDirect = true; P.arms = [t * 9, t * 9 + Math.PI]; P.tilt = s(t * 4.5) * .1; P.off = -Math.abs(s(t * 9)) * 4; }
@@ -418,6 +424,7 @@
     const phi = I.fall * 1.45 * sp.side, h = b + legH;
     L.translate(LX + P.shx + rollX - h * S * Math.sin(phi), LGY + P.off - a * S * Math.abs(Math.sin(phi)) * .92);
     L.rotate(phi + P.tilt * (1 - I.fall));
+    if (P.spin) { L.translate(0, cy); L.rotate(P.spin); L.translate(0, -cy); }
     const ps = 1 + pf * .05; L.scale(P.sx * ps, P.sy * ps);
     if (!hop) { if (sp.tail) drawTail(L, sp, I, S, cy, pf, t, st); drawLimbs(L, sp, I, S, cy, t, P); }
     L.save(); L.translate(0, cy); L.rotate(I.roll); L.translate(0, -cy);
@@ -461,7 +468,7 @@
     X.save(); X.setTransform(pr, 0, 0, pr, 0, 0);
     if (I.fall > .6) for (let i = 0; i < 3; i++) { const an = t * 3 + i * 2.094; X.globalAlpha = Math.sin(an) < 0 ? .5 : 1; star(X, hx + Math.cos(an) * S * .5, hy - S * .2 + Math.sin(an) * S * .14, Math.max(2, 3.6 * S / 32), "#F2B134"); }
     X.globalAlpha = 1;
-    if (!hop) {
+    if (!hop && !env.noBubbles) {
       const bx = wx - S * 1.45, by = I.gy + P.off - (2 * b + legH) * S - S * .25;
       if (env.bubble === "alert") { const n = P.anger > .5 ? 2 : 1; X.strokeStyle = "#E4572E"; X.fillStyle = "#E4572E"; X.lineWidth = 3.2; X.lineCap = "round"; for (let i = 0; i < n; i++) { const qx = bx + i * 8; X.beginPath(); X.moveTo(qx, by - 16); X.lineTo(qx + 1, by - 5); X.stroke(); X.beginPath(); X.arc(qx + 1, by + 1, 1.9, 0, 7); X.fill(); } }
       else if (env.bubble === "wait") { X.fillStyle = c.b; X.font = "500 18px -apple-system, sans-serif"; X.fillText("?", bx - 4, by + 2); }

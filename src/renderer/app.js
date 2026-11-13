@@ -1,6 +1,7 @@
-// The desktop "world": places one pet per agent session along the bottom of the screen,
-// walks sleepy pets to the nest, sends pets that need approval to the cursor,
-// and shows the hover tip and the approval card.
+// One overlay per display. Each overlay simulates the pets that main assigned to its display:
+// they roam (the right half of the primary display by default, or around the spot you threw them to),
+// sleep in the nest, run to the cursor when they need approval, and can be dragged and thrown,
+// including onto another display.
 (function () {
   "use strict";
   const Pets = window.Pets;
@@ -16,18 +17,40 @@
   };
   const ASK = { Bash: "想运行命令", Edit: "想修改文件", MultiEdit: "想修改文件", Write: "想写入文件", Read: "想读取文件", WebFetch: "想访问网页", WebSearch: "想搜索", NotebookEdit: "想修改 notebook" };
   const HOLD_MS = 700;
-  const WALK_SPEED = 170;
+  const WANDER_SPEED = 70;
+  const TRAVEL_SPEED = 160;
   const RUN_SPEED = 650;
+  const BOTTOM_CLEARANCE = 150;
+  const DRAG_THRESHOLD = 5;
 
   let W = 0, H = 0, pr = 1, lastT = performance.now() / 1000;
+  let world = { displayId: null, primary: true, origin: { x: 0, y: 0 }, displays: [] };
   let cursor = { x: -9999, y: -9999 };
   let settings = { dnd: false };
+  let avoid = null;
   let interactive = false;
   let cardFor = null;
+  let cardAwaySince = 0;
   let alertAnchor = null;
   let order = 0;
+  let lastHits = [];
+  let drag = null; // carried pet, from main: { id, grabDx, grabDy }
+  let press = null; // pointer pressed on a pet in this overlay
+  let sessions = new Map();
   const pets = new Map();
+  const arrivals = new Map();
+  const ghosts = new Map();
   const parts = new Pets.Particles();
+  // Browser preview only, for poking at state.
+  if (!window.board) {
+    window.__agentBoard = {
+      pets,
+      get press() { return press; },
+      get hits() { return lastHits.map((h) => ({ id: h.p.id, ...h.hit })); },
+      // Same as main telling this overlay "pet id arrives at (x, y) with this velocity".
+      arrive: (a) => { const p = pets.get(a.id); if (p) applyArrival(p, a); },
+    };
+  }
 
   function resize() {
     pr = window.devicePixelRatio || 1;
@@ -37,33 +60,143 @@
     cv.height = Math.round(H * pr);
     cv.style.width = W + "px";
     cv.style.height = H + "px";
-    layout();
   }
   window.addEventListener("resize", resize);
 
-  const ground = () => H - 6;
-  const nestX = () => W - 110;
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const ageOf = (s) => (Date.now() - s.stateSince) / 1000;
   const isSleepy = (s) => s.state === "sleep" || (s.state === "done" && ageOf(s) > 3);
+  const mine = (s) => world.displayId == null || s.display == null || s.display === world.displayId;
+
+  // ---------- where pets may stand (y is the feet line) ----------
+  function screenBounds() {
+    return { x0: 40, x1: W - 40, y0: 110, y1: H - 6 };
+  }
+  function defaultRegion() {
+    const y1 = Math.max(170, H - BOTTOM_CLEARANCE);
+    if (!world.primary) return { x0: 60, x1: W - 60, y0: Math.min(170, H * 0.3), y1 };
+    const x0 = Math.max(W * 0.5, 180) + 30;
+    return { x0, x1: Math.max(x0 + 40, W - 60), y0: Math.min(170, H * 0.3), y1 };
+  }
+  // A pet you threw somewhere keeps to the area around where it landed.
+  function region(p) {
+    if (!p || !p.home) return defaultRegion();
+    const b = screenBounds();
+    return { x0: clamp(p.home.x - 170, b.x0, b.x1), x1: clamp(p.home.x + 170, b.x0, b.x1), y0: clamp(p.home.y - 110, b.y0, b.y1), y1: clamp(p.home.y + 110, b.y0, b.y1) };
+  }
+  // A pet standing at (x, y) covers roughly [x-50, x+50] x [y-100, y]; keep that off the console.
+  function blocked(x, y, marginX = 50) {
+    if (!avoid) return false;
+    return x > avoid.x - marginX && x < avoid.x + avoid.w + marginX && y > avoid.y - 10 && y < avoid.y + avoid.h + 105;
+  }
+  function inside(r, pt) {
+    return pt.x >= r.x0 - 1 && pt.x <= r.x1 + 1 && pt.y >= r.y0 - 1 && pt.y <= r.y1 + 1;
+  }
+  // Closest spot to (x, y) that isn't under the console: just left of it, right of it, or below it.
+  function nearestFree(x, y) {
+    if (!blocked(x, y)) return { x, y };
+    const b = screenBounds();
+    const candidates = [
+      { x: avoid.x - 60, y },
+      { x: avoid.x + avoid.w + 60, y },
+      { x, y: avoid.y + avoid.h + 115 },
+      { x: avoid.x - 60, y: clamp(avoid.y + avoid.h + 115, b.y0, b.y1) },
+    ]
+      .map((c) => ({ x: clamp(c.x, b.x0, b.x1), y: clamp(c.y, b.y0, b.y1) }))
+      .filter((c) => !blocked(c.x, c.y));
+    candidates.sort((a, c) => Math.hypot(a.x - x, a.y - y) - Math.hypot(c.x - x, c.y - y));
+    return candidates[0] || { x: clamp(x, b.x0, b.x1), y: b.y1 };
+  }
+  function randomSpot(p, near, radius) {
+    const r = region(p);
+    for (let i = 0; i < 60; i++) {
+      let x, y;
+      if (near && i < 30) {
+        const a = Math.random() * Math.PI * 2, d = radius * (0.4 + Math.random() * 0.6);
+        x = near.x + Math.cos(a) * d;
+        y = near.y + Math.sin(a) * d * 0.7;
+      } else {
+        x = r.x0 + Math.random() * (r.x1 - r.x0);
+        y = r.y0 + Math.random() * (r.y1 - r.y0);
+      }
+      x = clamp(x, r.x0, r.x1);
+      y = clamp(y, r.y0, r.y1);
+      if (blocked(x, y)) continue;
+      let crowded = false;
+      for (const q of pets.values()) if (q !== p && q.target && Math.hypot(q.target.x - x, q.target.y - y) < 95) { crowded = true; break; }
+      if (!crowded || i > 50) return { x, y };
+    }
+    // Everything around here is under the console: take the nearest free spot instead of wandering off.
+    if (p && p.home) return nearestFree(p.home.x, p.home.y);
+    for (let i = 0; i < 40; i++) {
+      const x = 100 + Math.random() * (W - 160), y = clamp(r.y0 + Math.random() * (r.y1 - r.y0), r.y0, r.y1);
+      if (!blocked(x, y)) return { x, y };
+    }
+    return { x: r.x0, y: r.y1 };
+  }
+  function nestSpot() {
+    const r = defaultRegion();
+    const candidates = [
+      { x: W - 110, y: clamp(H * 0.5, r.y0 + 60, r.y1) },
+      { x: W - 110, y: r.y1 },
+      { x: r.x0 + 90, y: r.y1 },
+      { x: (r.x0 + r.x1) / 2, y: r.y1 },
+    ];
+    for (const c of candidates) if (!blocked(c.x, c.y, 90)) return c;
+    return candidates[1];
+  }
+  // Busy pets mostly stay put and show their work; idle ones stroll more.
+  function pauseFor(state) {
+    if (state === "busy") return 12 + Math.random() * 14;
+    if (state === "think" || state === "compact") return 8 + Math.random() * 8;
+    if (state === "wait") return 20 + Math.random() * 20;
+    return 4 + Math.random() * 6;
+  }
+  const localHome = (s) => (s.home ? { x: s.home.gx - world.origin.x, y: s.home.gy - world.origin.y } : null);
 
   // ---------- session sync ----------
+  function makePet(s) {
+    const sp = Pets.makeSpecies(s.type, s.colorIdx, s.root || s.id);
+    return { id: s.id, s, sp, inst: Pets.makeCreature(sp, false), subs: new Map(), order: order++, gone: false, hit: null, target: null, nextMove: null, home: null, fly: null, landT: -9, held: false, hidden: false };
+  }
+
+  function applyArrival(p, a) {
+    p.inst.x = a.x;
+    p.inst.gy = a.y;
+    p.held = false;
+    p.hidden = false;
+    p.target = null;
+    p.nextMove = null;
+    p.fly = a.mode === "throw" ? { vx: a.vx || 0, vy: a.vy || 0, spin: 0 } : null;
+  }
+
   function sync(list) {
     const now = performance.now() / 1000;
+    sessions = new Map(list.map((s) => [s.id, s]));
     const seen = new Set();
     for (const s of list) {
+      if (!mine(s)) continue;
       seen.add(s.id);
       let p = pets.get(s.id);
       if (!p) {
-        const sp = Pets.makeSpecies(s.type, s.colorIdx, s.root || s.id);
-        p = { id: s.id, s, sp, inst: Pets.makeCreature(sp, false), subs: new Map(), order: order++, gone: false, hit: null, nestSpot: 0 };
+        p = makePet(s);
+        const a = arrivals.get(s.id);
+        const home = localHome(s);
+        p.home = home;
+        if (a) {
+          applyArrival(p, a);
+          arrivals.delete(s.id);
+        } else {
+          const spot = home || randomSpot(p);
+          p.inst.x = spot.x;
+          p.inst.gy = spot.y;
+          p.target = spot;
+        }
         pets.set(s.id, p);
-        layout();
-        p.inst.x = p.home;
-        p.inst.gy = ground();
       }
       p.s = s;
       p.gone = false;
+      if (!p.fly) p.home = localHome(s);
       const ids = new Set((s.subagents || []).map((a) => a.id));
       ids.forEach((id) => {
         if (!p.subs.has(id)) {
@@ -78,10 +211,16 @@
     }
     pets.forEach((p, id) => {
       if (seen.has(id)) return;
+      const s = sessions.get(id);
+      if (s && !mine(s)) {
+        // Moved to another display (thrown there, or off to the cursor): it just leaves this one.
+        pets.delete(id);
+        if (cardFor === id) closeCard();
+        return;
+      }
       if (p.s.state !== "leave") p.s = Object.assign({}, p.s, { state: "leave", stateSince: Date.now() });
       p.gone = true;
     });
-    layout();
     if (cardFor) {
       const p = pets.get(cardFor);
       const shownPending = card.dataset.pid || "";
@@ -92,11 +231,44 @@
     }
   }
 
-  function layout() {
-    const arr = [...pets.values()].filter((p) => !p.gone).sort((a, b) => a.order - b.order);
-    const usable = Math.max(200, W - 320);
-    const gap = Math.min(130, usable / Math.max(1, arr.length));
-    arr.forEach((p, i) => { p.home = 90 + i * gap; });
+  // ---------- thrown pets ----------
+  function stepFlight(p, dt, T) {
+    const f = p.fly, I = p.inst, b = screenBounds();
+    const k = Math.exp(-dt * 2.4);
+    f.vx *= k;
+    f.vy *= k;
+    let nx = I.x + f.vx * dt, ny = I.gy + f.vy * dt;
+    if (nx < b.x0 || nx > b.x1 || ny < b.y0 || ny > b.y1) {
+      // Flying off this display's edge onto a neighbouring display hands the pet over to it.
+      const gx = nx + world.origin.x, gy = ny + world.origin.y;
+      const other = world.displays.find((d) => d.id !== world.displayId && gx >= d.x && gx < d.x + d.w && gy >= d.y - 60 && gy < d.y + d.h + 60);
+      if (other && Math.hypot(f.vx, f.vy) > 150) {
+        bridge.petHandoff(p.id, gx, clamp(gy, other.y + 110, other.y + other.h - 6), f.vx, f.vy, other.id);
+        p.hidden = true;
+        p.fly = null;
+        return;
+      }
+      if (nx < b.x0) { nx = b.x0; f.vx = Math.abs(f.vx) * 0.55; }
+      if (nx > b.x1) { nx = b.x1; f.vx = -Math.abs(f.vx) * 0.55; }
+      if (ny < b.y0) { ny = b.y0; f.vy = Math.abs(f.vy) * 0.55; }
+      if (ny > b.y1) { ny = b.y1; f.vy = -Math.abs(f.vy) * 0.55; }
+    }
+    I.x = nx;
+    I.gy = ny;
+    f.spin += f.vx * dt * 0.012;
+    I.spin = f.spin;
+    if (Math.hypot(f.vx, f.vy) < 45) {
+      // Landed: this is its new home (shuffled out from under the console if it landed there).
+      p.fly = null;
+      I.spin = 0;
+      p.landT = T;
+      const spot = nearestFree(I.x, I.gy);
+      p.home = spot;
+      p.target = spot;
+      p.nextMove = T + 3;
+      for (let i = 0; i < 6; i++) parts.emit("dust", I.x + (Math.random() - 0.5) * 40, I.gy, (Math.random() - 0.5) * 80, -20, 0.5, { r: 2.5, grow: 8 });
+      bridge.petLanded(p.id, spot.x + world.origin.x, spot.y + world.origin.y);
+    }
   }
 
   // ---------- frame ----------
@@ -109,15 +281,19 @@
     X.setTransform(pr, 0, 0, pr, 0, 0);
 
     const all = [...pets.values()];
-    const sleepers = all.filter((p) => !p.gone && isSleepy(p.s)).sort((a, b) => a.order - b.order);
-    sleepers.forEach((p, i) => { p.nestSpot = nestX() - i * 62; });
-    if (sleepers.length) Pets.drawNest(X, nestX(), ground(), pr);
+    const nest = nestSpot();
+    const sleepers = all.filter((p) => !p.gone && !p.home && isSleepy(p.s) && world.primary).sort((a, b) => a.order - b.order);
+    if (sleepers.length) Pets.drawNest(X, nest.x, nest.y, pr);
 
-    // Only the earliest pet waiting for approval comes to the cursor; the rest queue behind it.
-    const alerts = all.filter((p) => !p.gone && p.s.state === "alert").sort((a, b) => a.s.stateSince - b.s.stateSince);
-    if (!alerts.length || settings.dnd) alertAnchor = null;
-    else if (cursor.x > -1000 && (!alertAnchor || Math.hypot(cursor.x - alertAnchor.cx, cursor.y - alertAnchor.cy) > 260)) {
-      alertAnchor = { cx: cursor.x, cy: cursor.y, x: clamp(cursor.x + 70, 60, W - 60), y: clamp(cursor.y + 85, 130, ground()) };
+    // Only the earliest pet waiting for approval comes to the cursor; the rest queue beside it.
+    const alerts = all.filter((p) => !p.gone && !p.held && p.s.state === "alert").sort((a, b) => a.s.stateSince - b.s.stateSince);
+    const cursorHere = cursor.x >= 0 && cursor.x <= W && cursor.y >= 0 && cursor.y <= H;
+    if (!alerts.length || settings.dnd || !cursorHere) alertAnchor = null;
+    else if (!alertAnchor || Math.hypot(cursor.x - alertAnchor.cx, cursor.y - alertAnchor.cy) > 260) {
+      let x = clamp(cursor.x + 70, 60, W - 60);
+      const y = clamp(cursor.y + 85, 130, H - 20);
+      if (blocked(x, y)) x = clamp(avoid.x - 70, 60, W - 60);
+      alertAnchor = { cx: cursor.x, cy: cursor.y, x, y };
     }
 
     const hits = [];
@@ -125,57 +301,107 @@
       const s = p.s;
       const age = ageOf(s);
       if (p.gone && age > 1.8) { pets.delete(p.id); continue; }
+      if (p.hidden) continue;
 
-      let tx = p.home, ty = ground(), fast = false;
-      const qi = alerts.indexOf(p);
-      if (qi >= 0 && alertAnchor) {
-        tx = clamp(alertAnchor.x + qi * 74, 60, W - 60);
-        ty = alertAnchor.y;
-        fast = true;
-      } else if (isSleepy(s)) {
-        tx = p.nestSpot;
-      }
-      const frozen = (s.state === "spawn" && age < 2.2) || s.state === "leave" || s.state === "faint" || cardFor === p.id;
-      let moving = false, running = false;
-      if (!frozen) {
-        const dx = tx - p.inst.x, dy = ty - p.inst.gy, d = Math.hypot(dx, dy);
-        if (d > 3) {
-          const speed = fast || Math.abs(dy) > 20 ? RUN_SPEED : WALK_SPEED;
-          const step = Math.min(d, speed * dt);
-          p.inst.x += (dx / d) * step;
-          p.inst.gy += (dy / d) * step;
-          moving = true;
-          running = speed > WALK_SPEED;
-        }
-      }
       let st = s.state;
-      if (moving && st !== "spawn" && st !== "leave" && st !== "faint") st = running ? "run" : "walk";
-      const env = { st, bubble: s.state, stT: age, sid: s.state + ":" + s.stateSince, cursor, pr, parts };
+      let moving = false;
+      if (p.held && drag && drag.id === p.id) {
+        // Carried: hang from the cursor and swing with its motion.
+        const nx = cursor.x + drag.grabDx, ny = cursor.y + drag.grabDy;
+        const vx = dt > 0 ? (nx - p.inst.x) / dt : 0;
+        p.inst.swing = clamp((p.inst.swing || 0) * 0.85 - vx * 0.00012, -0.6, 0.6);
+        p.inst.x = nx;
+        p.inst.gy = ny;
+        st = "held";
+      } else if (p.fly) {
+        stepFlight(p, dt, T);
+        if (p.hidden) continue;
+        st = "fly";
+      } else {
+        let tx, ty, speed = WANDER_SPEED;
+        const qi = alerts.indexOf(p);
+        if (qi >= 0 && alertAnchor) {
+          tx = clamp(alertAnchor.x + qi * 74, 60, W - 60);
+          ty = alertAnchor.y;
+          speed = RUN_SPEED;
+        } else if (isSleepy(s) && !p.home && world.primary) {
+          tx = nest.x - sleepers.indexOf(p) * 62;
+          ty = nest.y;
+          speed = TRAVEL_SPEED;
+        } else if (isSleepy(s) && p.home) {
+          tx = p.home.x;
+          ty = p.home.y;
+          speed = TRAVEL_SPEED;
+        } else {
+          const r = region(p);
+          if (!p.target || blocked(p.target.x, p.target.y) || !inside(r, p.target)) { p.target = randomSpot(p); p.nextMove = null; }
+          const dist = Math.hypot(p.target.x - p.inst.x, p.target.y - p.inst.gy);
+          if (dist < 4) {
+            if (p.nextMove == null) p.nextMove = T + pauseFor(s.state);
+            else if (T > p.nextMove) { p.target = randomSpot(p, { x: p.inst.x, y: p.inst.gy }, s.state === "busy" ? 140 : 200); p.nextMove = null; }
+          }
+          tx = p.target.x;
+          ty = p.target.y;
+          if (dist > 260 || blocked(p.inst.x, p.inst.gy)) speed = TRAVEL_SPEED;
+        }
+        const frozen = (s.state === "spawn" && age < 2.2) || s.state === "leave" || s.state === "faint" || cardFor === p.id;
+        if (!frozen) {
+          const dx = tx - p.inst.x, dy = ty - p.inst.gy, d = Math.hypot(dx, dy);
+          if (d > 3) {
+            const step = Math.min(d, speed * dt);
+            p.inst.x += (dx / d) * step;
+            p.inst.gy += (dy / d) * step;
+            moving = true;
+          }
+        }
+        if (moving && st !== "spawn" && st !== "leave" && st !== "faint") st = speed >= RUN_SPEED ? "run" : "walk";
+        else if (T - p.landT < 0.35) st = "land";
+      }
+      const stT = st === "land" ? T - p.landT : age;
+      const env = { st, bubble: s.state, stT, sid: s.state + ":" + s.stateSince, cursor, pr, parts };
 
       // Subagent hoppers bounce beside their parent and merge back into it when they finish.
       const hideSubs = (s.state === "spawn" && age < 2.2) || s.state === "leave";
       let k = 0;
       p.subs.forEach((h, id) => {
         if (h.leaving && T - h.leaving > 0.45) { p.subs.delete(id); return; }
-        const side = p.inst.x < 160 ? 1 : -1;
+        const side = p.inst.x > W - 140 ? -1 : 1;
         const target = h.leaving ? p.inst.x : p.inst.x + side * (52 + k * 34);
-        h.x += (target - h.x) * Math.min(1, dt * 6);
-        h.gy = p.inst.gy;
+        const follow = st === "held" || st === "fly" ? 1 : Math.min(1, dt * 6);
+        h.x += (target - h.x) * follow;
+        h.gy += (p.inst.gy - h.gy) * follow;
         k++;
-        if (!hideSubs) Pets.renderCreature(X, h, T, dt, Object.assign({}, env, { st: st === "spawn" ? "idle" : st }));
+        const hst = st === "spawn" ? "idle" : st === "held" || st === "fly" ? "run" : st;
+        if (!hideSubs) Pets.renderCreature(X, h, T, dt, Object.assign({}, env, { st: hst }));
       });
       const hit = Pets.renderCreature(X, p.inst, T, dt, env);
       p.hit = hit;
       if (hit) hits.push({ p, hit });
     }
+
+    // A pet carried in from another display is drawn here while the cursor is over this one.
+    if (drag && !pets.has(drag.id) && cursor.x > -150 && cursor.x < W + 150 && cursor.y > -150 && cursor.y < H + 150) {
+      const s = sessions.get(drag.id);
+      if (s) {
+        let g = ghosts.get(drag.id);
+        if (!g) {
+          g = Pets.makeCreature(Pets.makeSpecies(s.type, s.colorIdx, s.root || s.id), false);
+          ghosts.set(drag.id, g);
+        }
+        g.x = cursor.x + drag.grabDx;
+        g.gy = cursor.y + drag.grabDy;
+        Pets.renderCreature(X, g, T, dt, { st: "held", bubble: null, stT: 0, sid: "held", cursor, pr, parts, noBubbles: true });
+      }
+    }
+
     parts.step(dt);
     parts.draw(X, pr);
     updatePointer(hits);
-    if (cardFor) positionCard();
+    if (cardFor) positionCard(T);
     requestAnimationFrame(frame);
   }
 
-  // ---------- pointer: click-through except over pets and the card ----------
+  // ---------- pointer: pets and the card catch the mouse; everything else clicks through ----------
   function petAt(x, y, hits) {
     for (let i = hits.length - 1; i >= 0; i--) {
       const h = hits[i].hit;
@@ -183,21 +409,20 @@
     }
     return null;
   }
-  let lastHits = [];
+  function overCardNow() {
+    if (card.hidden) return false;
+    const r = card.getBoundingClientRect();
+    return cursor.x >= r.left - 4 && cursor.x <= r.right + 4 && cursor.y >= r.top - 4 && cursor.y <= r.bottom + 4;
+  }
   function updatePointer(hits) {
     lastHits = hits;
     const over = petAt(cursor.x, cursor.y, hits);
-    let overCard = false;
-    if (!card.hidden) {
-      const r = card.getBoundingClientRect();
-      overCard = cursor.x >= r.left - 4 && cursor.x <= r.right + 4 && cursor.y >= r.top - 4 && cursor.y <= r.bottom + 4;
-    }
-    const want = Boolean(over) || overCard;
+    const want = Boolean(over) || overCardNow() || Boolean(press);
     if (want !== interactive) {
       interactive = want;
       bridge.setInteractive(want);
     }
-    showTip(over && over.id !== cardFor ? over : null);
+    showTip(over && over.id !== cardFor && !press ? over : null);
   }
 
   function showTip(p) {
@@ -209,26 +434,66 @@
     b.textContent = s.project;
     const meta = document.createElement("span");
     meta.className = "muted";
-    meta.textContent = " · " + Pets.TYPE_LABEL[p.sp.key] + " · " + Pets.SPECIES_NAME[p.sp.key];
+    meta.textContent = " · " + STATE_LABEL[s.state];
     line1.append(b, meta);
     const line2 = document.createElement("div");
-    let text = STATE_LABEL[s.state] || s.state;
-    if (s.state === "busy" && s.tool) text += "：" + s.tool.name + " " + s.tool.text;
-    if (s.subagents && s.subagents.length) text += " · " + s.subagents.length + " 个 subagent";
-    line2.textContent = text;
+    line2.className = "muted";
+    line2.textContent = s.state === "alert" ? "点一下处理 · 拖住可以挪走" : "点一下看详情 · 拖住可以扔走";
     tip.append(line1, line2);
     tip.style.left = p.hit.x + "px";
     tip.style.top = p.hit.top - 6 + "px";
     tip.hidden = false;
   }
 
+  // Press on a pet: a short press opens its card, a drag picks it up.
   cv.addEventListener("pointerdown", (e) => {
     const p = petAt(e.clientX, e.clientY, lastHits);
     if (!p) { closeCard(); return; }
-    if (cardFor === p.id) { closeCard(); return; }
-    if (!(p.s.state === "alert" && p.s.pending)) p.inst.poke = 0.9;
-    openCard(p);
+    press = { p, sx: e.clientX, sy: e.clientY, dragging: false, samples: [{ t: performance.now(), x: e.screenX, y: e.screenY }] };
+    cv.setPointerCapture(e.pointerId);
   });
+  cv.addEventListener("pointermove", (e) => {
+    if (!press) return;
+    press.samples.push({ t: performance.now(), x: e.screenX, y: e.screenY });
+    while (press.samples.length > 2 && press.samples[0].t < performance.now() - 120) press.samples.shift();
+    if (!press.dragging && Math.hypot(e.clientX - press.sx, e.clientY - press.sy) > DRAG_THRESHOLD) {
+      const p = press.p;
+      press.dragging = true;
+      p.held = true;
+      p.fly = null;
+      closeCard();
+      drag = { id: p.id, grabDx: p.inst.x - e.clientX, grabDy: p.inst.gy - e.clientY };
+      bridge.dragStart(p.id, drag.grabDx, drag.grabDy);
+    }
+  });
+  function releasePress(e) {
+    if (!press) return;
+    const { p, dragging, samples } = press;
+    press = null;
+    try { cv.releasePointerCapture(e.pointerId); } catch { /* already released */ }
+    if (!dragging) {
+      if (cardFor === p.id) closeCard();
+      else {
+        if (p.s.state !== "alert") p.inst.poke = 0.9;
+        openCard(p);
+      }
+      return;
+    }
+    // Throw velocity from the last ~120 ms of movement, in screen pixels per second.
+    const a = samples[0], z = samples[samples.length - 1];
+    const span = Math.max(16, z.t - a.t) / 1000;
+    let vx = (z.x - a.x) / span, vy = (z.y - a.y) / span;
+    if (performance.now() - z.t > 80) { vx = 0; vy = 0; }
+    const speed = Math.hypot(vx, vy);
+    if (speed > 2600) { vx *= 2600 / speed; vy *= 2600 / speed; }
+    p.held = false;
+    bridge.dragEnd(p.id, vx, vy);
+  }
+  cv.addEventListener("pointerup", releasePress);
+  cv.addEventListener("pointercancel", releasePress);
+  // Safety net: if the release happens somewhere we never hear about, still end the drag so the
+  // overlay doesn't stay in mouse-catching mode.
+  cv.addEventListener("lostpointercapture", releasePress);
 
   // ---------- card ----------
   function el(tag, cls, text) {
@@ -240,6 +505,7 @@
 
   function openCard(p) {
     cardFor = p.id;
+    cardAwaySince = 0;
     renderCard();
   }
 
@@ -309,7 +575,7 @@
       let text = STATE_LABEL[s.state] || s.state;
       if (s.tool && (s.state === "busy" || s.state === "think")) text += "：" + s.tool.name + " " + s.tool.text;
       card.append(el("div", "st", text));
-      if (s.message) card.append(el("div", "msg", s.message));
+      if (s.task) card.append(el("div", "msg", "任务：" + s.task));
     }
     if (s.subagents && s.subagents.length) {
       card.append(el("div", "muted small", "subagent：" + s.subagents.map((a) => a.type || "agent").join("、")));
@@ -320,10 +586,10 @@
     links.append(open);
     card.append(links);
     card.hidden = false;
-    positionCard();
+    positionCard(performance.now() / 1000);
   }
 
-  function positionCard() {
+  function positionCard(T) {
     const p = pets.get(cardFor);
     if (!p || !p.hit) return;
     const h = p.hit;
@@ -335,18 +601,46 @@
     const top = clamp(h.top - 10, 8, H - ch - 8);
     card.style.left = clamp(left, 8, W - cw - 8) + "px";
     card.style.top = top + "px";
-    const count = card.querySelector(".count");
     const pending = p.s.pending;
+    const count = card.querySelector(".count");
     if (count && pending && pending.expiresAt) {
       const secs = Math.max(0, Math.ceil((pending.expiresAt - Date.now()) / 1000));
       count.textContent = "还剩 " + secs + " 秒，之后交回原窗口处理";
     }
+    // Info cards (no approval pending) fold away once the cursor has been elsewhere for a while.
+    if (!pending) {
+      const r = card.getBoundingClientRect();
+      const far = cursor.x < r.left - 120 || cursor.x > r.right + 120 || cursor.y < r.top - 120 || cursor.y > r.bottom + 120;
+      if (!far) cardAwaySince = 0;
+      else if (!cardAwaySince) cardAwaySince = T;
+      else if (T - cardAwaySince > 4) closeCard();
+    }
   }
 
   // ---------- wiring ----------
+  if (bridge.onWorld) bridge.onWorld((w) => { world = w; });
   bridge.onState(sync);
   bridge.onCursor((p) => { cursor = p; });
   bridge.onSettings((s) => { settings = Object.assign({}, settings, s); });
+  if (bridge.onAvoid) bridge.onAvoid((rect) => { avoid = rect; });
+  if (bridge.onDrag) bridge.onDrag((d) => {
+    drag = d;
+    if (!d) for (const p of pets.values()) p.held = false;
+  });
+  if (bridge.onPetArrive) bridge.onPetArrive((a) => {
+    const p = pets.get(a.id);
+    if (p) applyArrival(p, a);
+    else arrivals.set(a.id, a);
+  });
+  if (bridge.onResetHomes) bridge.onResetHomes(() => {
+    for (const p of pets.values()) { p.home = null; p.target = null; }
+  });
+  if (bridge.onFocusPet) bridge.onFocusPet((id) => {
+    const p = pets.get(id);
+    if (!p) return;
+    if (p.s.state !== "alert") p.inst.poke = 0.9;
+    openCard(p);
+  });
   resize();
   bridge.ready();
   requestAnimationFrame(frame);
