@@ -435,10 +435,7 @@
     meta.className = "muted";
     meta.textContent = " · " + STATE_LABEL[s.state];
     line1.append(b, meta);
-    const line2 = document.createElement("div");
-    line2.className = "muted";
-    line2.textContent = s.state === "alert" ? "点一下处理 · 拖住可以挪走" : "点一下看详情 · 拖住可以扔走";
-    tip.append(line1, line2);
+    tip.append(line1);
     tip.style.left = p.hit.x + "px";
     tip.style.top = p.hit.top - 6 + "px";
     tip.hidden = false;

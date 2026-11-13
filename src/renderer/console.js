@@ -72,7 +72,7 @@
       const b = el("i");
       setBadge(b, st);
       chip.append(b, document.createTextNode(String(list.length)));
-      chip.dataset.tip = `${STATE_LABEL[st]}：${list.map((s) => s.project).join("、")}` + (st === "alert" || st === "wait" ? "\n点一下去处理" : "");
+      chip.dataset.tip = `${STATE_LABEL[st]}：${list.map((s) => s.project).join("、")}`;
       if (st === "alert" || st === "wait") chip.addEventListener("click", (e) => { e.stopPropagation(); bridge.focusPet(list[0].id); });
       container.append(chip);
     }
@@ -91,10 +91,10 @@
     tipEl.style.top = y + "px";
   }
   document.addEventListener("mouseover", (e) => {
-    const node = e.target.closest && e.target.closest("[data-tip],[data-tip-text]");
+    const node = e.target.closest && e.target.closest("[data-tip]");
     if (!node) { tipEl.classList.remove("on"); tipFor = null; return; }
     tipFor = node;
-    tipEl.textContent = node.dataset.tip || node.dataset.tipText;
+    tipEl.textContent = node.dataset.tip;
     tipEl.classList.add("on");
     placeTip(e);
   });
@@ -248,7 +248,7 @@
       r.ring.style.setProperty("--cc", frac > 0.8 ? "var(--alert)" : frac > 0.5 ? "var(--warn)" : "var(--ring)");
       r.cost.textContent = u ? fmtCost(u.cost) : "";
       const lines = [`${s.project}${u && u.title ? " · " + u.title : ""}`, STATE_LABEL[s.state] || s.state];
-      if (s.state === "alert" && s.pending) lines[1] += `：${s.pending.toolName} ${s.pending.summary || ""}（点一下去批准）`;
+      if (s.state === "alert" && s.pending) lines[1] += `：${s.pending.toolName} ${s.pending.summary || ""}`;
       else if ((s.state === "busy" || s.state === "think") && s.tool) lines[1] += `：${s.tool.name} ${s.tool.text}`;
       else if (s.state === "wait" && s.message) lines[1] += `：${s.message}`;
       const prompt = s.task || (u && u.lastPrompt);
