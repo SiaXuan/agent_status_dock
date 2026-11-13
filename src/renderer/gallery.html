@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'">
+<title>动画图鉴</title>
+<style>
+:root { --bg: #F7F5F0; --card: #FFFFFF; --ink: #1E2433; --muted: #6B6A65; --line: rgba(0, 0, 0, .08); }
+@media (prefers-color-scheme: dark) { :root { --bg: #1A1A19; --card: #24251F; --ink: #EDEBE5; --muted: #A3A19A; --line: rgba(255, 255, 255, .1); } }
+body { margin: 0; background: var(--bg); color: var(--ink); font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; padding: 20px 16px; }
+h1 { font-size: 18px; margin: 0 0 4px; }
+p { color: var(--muted); font-size: 13px; margin: 0 0 14px; line-height: 1.6; max-width: 760px; }
+.wrap { overflow-x: auto; }
+table { border-collapse: separate; border-spacing: 6px; }
+th { font-size: 12px; font-weight: 600; color: var(--muted); text-align: center; padding: 0 2px; }
+th.row { text-align: right; white-space: nowrap; padding-right: 8px; color: var(--ink); font-weight: 500; }
+th.group { text-align: left; color: var(--muted); font-size: 11px; padding-top: 10px; }
+td { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 0; }
+canvas { display: block; width: 230px; height: 130px; }
+</style>
+</head>
+<body>
+<h1>动画图鉴</h1>
+<p>每一行是一个动作，每一列是一个物种。干活时大部分时间在玩带道具的小场景，每个物种有自己最常做的一个（招牌场景），一轮演完会换下一个，中间偶尔插一段转圈、擦汗之类的小动作。当前在用的工具会影响挑哪个：读文件和搜索时多钓鱼、张望，改代码时多画画、搭积木、织围巾，跑命令时多挖宝、滚雪球。</p>
+<div class="wrap"><table id="grid"></table></div>
+<script src="pets.js"></script>
+<script src="gallery.js"></script>
+</body>
+</html>

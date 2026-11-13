@@ -283,7 +283,6 @@
     const all = [...pets.values()];
     const nest = nestSpot();
     const sleepers = all.filter((p) => !p.gone && !p.home && isSleepy(p.s) && world.primary).sort((a, b) => a.order - b.order);
-    if (sleepers.length) Pets.drawNest(X, nest.x, nest.y, pr);
 
     // Only the earliest pet waiting for approval comes to the cursor; the rest queue beside it.
     const alerts = all.filter((p) => !p.gone && !p.held && p.s.state === "alert").sort((a, b) => a.s.stateSince - b.s.stateSince);
@@ -325,7 +324,7 @@
           ty = alertAnchor.y;
           speed = RUN_SPEED;
         } else if (isSleepy(s) && !p.home && world.primary) {
-          tx = nest.x - sleepers.indexOf(p) * 62;
+          tx = nest.x - sleepers.indexOf(p) * 92;
           ty = nest.y;
           speed = TRAVEL_SPEED;
         } else if (isSleepy(s) && p.home) {
@@ -358,7 +357,7 @@
         else if (T - p.landT < 0.35) st = "land";
       }
       const stT = st === "land" ? T - p.landT : age;
-      const env = { st, bubble: s.state, stT, sid: s.state + ":" + s.stateSince, cursor, pr, parts };
+      const env = { st, bubble: s.state, stT, sid: s.state + ":" + s.stateSince, cursor, pr, parts, tool: s.tool && s.tool.name };
 
       // Subagent hoppers bounce beside their parent and merge back into it when they finish.
       const hideSubs = (s.state === "spawn" && age < 2.2) || s.state === "leave";

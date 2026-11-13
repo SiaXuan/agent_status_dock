@@ -28,6 +28,8 @@
   function easeBack(x) { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); }
   function easeOut(x) { return 1 - Math.pow(1 - x, 3); }
   function easeIn(x) { return x * x * x; }
+  function easeInOut(x) { return x < .5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2; }
+  function seg(u, a, b) { return clamp01((u - a) / (b - a)); }
   function clamp01(x) { return Math.min(1, Math.max(0, x)); }
   function bz(a, b, c, d, u) { const v = 1 - u; return [v * v * v * a[0] + 3 * v * v * u * b[0] + 3 * v * u * u * c[0] + u * u * u * d[0], v * v * v * a[1] + 3 * v * v * u * b[1] + 3 * v * u * u * c[1] + u * u * u * d[1]]; }
 
@@ -53,6 +55,7 @@
     sp.jag = []; for (let j = 0; j < 22; j++) sp.jag.push(.84 + r() * .28);
     sp.specks = []; for (let j = 0; j < 7; j++) sp.specks.push([(r() - .5) * 1.6, (r() - .5) * 1.6, .5 + r() * .9]);
     sp.side = seed & 1 ? 1 : -1;
+    sp.cozy = (seed >>> 3) % 5;
   }
 
   function makeSpecies(type, colorIdx, seedStr) {
@@ -68,7 +71,7 @@
     return {
       sp, hop, x: 0, gy: 0, t0: Math.random() * 10, puff: 0, poke: 0, earA: .25, arm: [.35, .35], tp: null, fall: 0, roll: 0, fringe: 0,
       stalk: [0, 0], blinkAt: 1 + Math.random() * 3, born: performance.now() / 1000, em: {}, sid: null, sparked: false, prevPh: 0, leaving: 0,
-      L: null, pr: 0, LW: Math.ceil(S0 * 5.6), LH: Math.ceil(S0 * 4.4 + 34),
+      L: null, pr: 0, LW: Math.ceil(S0 * 8), LH: Math.ceil(S0 * 4.4 + 34), yaw: 0, vx: 0,
     };
   }
   function ensureLayer(I, pr) {
@@ -82,6 +85,84 @@
   function bodyPath(L, sp, S, cy) { L.beginPath(); sp.pts.forEach((p, i) => { const x = p[0] * S, y = cy + p[1] * S; if (i) L.lineTo(x, y); else L.moveTo(x, y); }); L.closePath(); }
   function faceGeom(sp, S, cy) { const ey = cy - S * (sp.sh.b > 1.1 ? .35 : .18); const my = sp.eyes === "one" ? ey + S * .42 : sp.eyes === "stalks" ? cy - S * .05 : ey + S * .3; return { ey, my }; }
 
+  // ---------- activities: what a pet does within a state, rotated every few seconds ----------
+  // While busy most of the time goes to little scenes with props (fishing, watering a sprout, painting,
+  // knitting, digging for treasure, stacking blocks, rolling a snowball). The tool in use only nudges
+  // the choice; nothing literal like typing. Each species has a favourite scene it shows first.
+  const SCENE_TIME = { fish: 7, water: 8, paint: 9, knit: 9, shovel: 8, blocks: 10, ball: 8 };
+  const SIG_SCENE = { fe: "paint", be: "blocks", da: "ball", ops: "shovel", mo: "fish", doc: "knit", misc: "water" };
+  const ACTS = {
+    busy: {
+      base: ["sig", "sig", "fish", "water", "paint", "knit", "shovel", "blocks", "ball", "steam", "wipe", "spin", "lookout", "sniff"],
+      read: ["fish", "sniff", "lookout", "fish"],
+      write: ["paint", "blocks", "knit", "paint"],
+      run: ["shovel", "ball", "steam", "shovel"],
+    },
+    think: { base: ["ponder", "scratch", "mull", "stare"] },
+    wait: { base: ["tap", "beckon", "sit", "tap"] },
+  };
+  const ACT_TIME = {
+    spin: [2.6, 2.6], steam: [3.2, 3.2], wipe: [1.8, 1.8], lookout: [4, 6], sniff: [5, 7],
+    ponder: [5, 8], scratch: [3, 5], mull: [5, 8], stare: [4, 6], tap: [5, 8], beckon: [2.5, 3.5], sit: [6, 10],
+  };
+  const NEEDS_ARMS = new Set(["wipe", "scratch", "beckon", "fish", "water", "paint", "knit", "shovel", "blocks"]);
+  function toolKind(name) {
+    if (!name) return "";
+    if (/^(Read|Grep|Glob|LS|WebFetch|WebSearch)$/.test(name)) return "read";
+    if (/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(name)) return "write";
+    if (name === "Bash") return "run";
+    return "";
+  }
+  function pickAct(st, I, tool, noProps) {
+    const g = ACTS[st], sig = SIG_SCENE[I.sp.key];
+    // A pet that just started working shows its favourite scene first.
+    if (st === "busy" && !I.act && !noProps) return sig;
+    let pool = g.base.concat(g[toolKind(tool)] || []).map((a) => (a === "sig" ? sig : a));
+    if (!I.sp.arms) pool = pool.filter((a) => !NEEDS_ARMS.has(a));
+    if (noProps) pool = pool.filter((a) => !SCENE_TIME[a]);
+    let a = pool[0];
+    for (let i = 0; i < 6; i++) {
+      a = pool[Math.floor(Math.random() * pool.length)];
+      if (a !== I.act) break;
+    }
+    return a;
+  }
+  function actDuration(a) {
+    // Scenes always play to the end of a round, sometimes two.
+    if (SCENE_TIME[a]) return SCENE_TIME[a] * (Math.random() < .35 ? 2 : 1);
+    const r = ACT_TIME[a] || [5, 8];
+    return r[0] + Math.random() * (r[1] - r[0]);
+  }
+  // Short busy interludes between scenes. `at` is seconds since this activity started.
+  function busyAct(P, a, at, t, sp) {
+    const s = Math.sin;
+    if (a === "spin") {
+      // Twirls round twice with arms up (a real turn: the face goes round the back), then catches its breath.
+      const u = at % 2.6;
+      if (u < 1.2) { const q = u / 1.2; P.yaw = easeInOut(q) * Math.PI * 4; P.yawDirect = true; P.off = -Math.sin(q * Math.PI) * 12; P.arms = [2.5, 2.5]; P.mouth = "open"; P.mode = "happy"; P.step = false; }
+      else { P.off = -Math.abs(s(t * 8)) * 2; P.mode = "happy"; P.mouth = "pant"; P.arms = [.4, .4]; P.step = false; }
+    } else if (a === "steam") {
+      // Holds its breath, swells up red, then blows off a big puff of steam.
+      const ph = (at % 3.2) / 3.2;
+      if (ph < .7) { const q = ph / .7; P.flush = 1; P.sx = 1 + .1 * q; P.sy = 1 + .08 * q; P.shx = s(t * 40) * q * 1.5; P.mode = "effort"; P.mouth = "clench"; P.arms = [.4, .4]; P.off = 0; P.step = false; }
+      else { const q = (ph - .7) / .3; P.sx = 1.1 - .1 * q; P.sy = 1.08 - .08 * q; P.blast = 1 - q; P.mode = "closed"; P.mouth = "o"; P.off = -Math.sin(q * Math.PI) * 10; P.arms = [2.4, 2.4]; }
+    } else if (a === "wipe") {
+      // Stops to wipe its brow.
+      P.wipe = true; P.mode = "happy"; P.mouth = "pant"; P.off = 0; P.sx = 1; P.sy = 1; P.step = false; P.arms = [.35, .35];
+    } else if (a === "lookout") {
+      // Up on tiptoes, scanning the horizon.
+      P.sy = 1.12; P.sx = .94; P.off = -4 - Math.abs(s(t * 2)) * 2; P.scan = [s(t * 1.3), -.4]; P.step = false;
+      P.arms = sp.side < 0 ? [2.9, .6] : [.6, 2.9]; P.mouth = "o"; P.stalks = [s(t * 1.3) * .6, s(t * 1.3) * .6]; P.earT = 0;
+    } else if (a === "sniff") {
+      // Nose down, shuffling around sniffing.
+      P.sy = .88; P.sx = 1.08; P.off = 0; P.hx = s(at * .9) * 22; P.tilt = Math.cos(at * .9) * .06;
+      P.scan = [s(t * 5) * .5, .9]; P.step = true; P.mouth = "small"; P.sniff = true; P.stalks = [.5 + s(t * 4) * .2, -.5 - s(t * 4) * .2]; P.arms = [.45, .45];
+    } else if (SCENE_TIME[a]) {
+      // Scenes pose the pet later, once the body geometry is known (see SCENES).
+      P.off = 0; P.step = false; P.arms = [.4, .4];
+    }
+  }
+
   // ---------- poses: shared state signals first, then each species' own way of doing it ----------
   function sleepPose(P, t) { P.sx = 1.1; P.sy = .86 + .03 * Math.sin(t * 1.8); P.earT = .8; P.mode = "closed"; P.arms = [.15, .15]; P.mouth = "small"; P.fringe = 1; P.stalks = [-.7, .7]; P.zz = true; }
   function wave(P, sp, t) { const up = 2.6 + Math.sin(t * 10) * .35; P.arms = sp.side < 0 ? [up, .35] : [.35, up]; }
@@ -92,7 +173,7 @@
     else if (st === "walk") { const b = Math.abs(s(t * 10)); P.off = -b * 3; P.step = true; P.arms = [.6 + s(t * 10) * .3, .6 - s(t * 10) * .3]; if (k === "da") P.roll = s(t * 6) * .25; }
     else if (st === "run") { const b = Math.abs(s(t * 13)); P.off = -b * 8; P.step = true; P.arms = [2.3 + s(t * 16) * .4, 2.3 - s(t * 16) * .4]; P.mouth = "open"; P.earT = .05; if (k === "da") P.roll = s(t * 8) * .4; }
     else if (st === "think") { P.tilt = .2 * sp.side + s(t * .8) * .03; P.scan = [Math.cos(t * 2.6), s(t * 2.6) * .8]; P.mouth = "flat"; P.earT = .35; P.think = true; P.stalks = [s(t * .9) * .4, s(t * 1.1 + 2) * .4]; }
-    else if (st === "busy") { const b = Math.abs(s(t * 8)); P.off = -b * 5; P.sx = 1 + .06 * (1 - b); P.sy = 1 / P.sx; P.earT = .15; P.arms = [1.2 + s(t * 14) * .5, 1.2 + s(t * 14 + Math.PI) * .5]; P.step = true; P.flush = 1; P.mouth = "pant"; P.quiver = 1; }
+    else if (st === "busy") { const b = Math.abs(s(t * 8)); P.off = -b * 5; P.sx = 1 + .06 * (1 - b); P.sy = 1 / P.sx; P.earT = .15; P.arms = [.45, .45]; P.step = true; P.flush = 1; P.mouth = "pant"; P.quiver = 1; }
     else if (st === "wait") { P.tilt = s(t * 1.5) * .06; P.earT = .3; const up = 2.5 + s(t * 5) * .25; P.arms = sp.side < 0 ? [up, .35] : [.35, up]; P.mouth = "o"; }
     else if (st === "alert") {
       const ang = clamp01((stT - 4) / 2), b = Math.abs(s(t * 4.5)), sq = 1 + .1 * Math.pow(1 - b, 3);
@@ -123,18 +204,28 @@
     // Just landed: squash, then pop back.
     else if (st === "land") { const q = clamp01(stT / .35), b = Math.sin(q * Math.PI); P.sx = 1 + .28 * b; P.sy = 1 - .25 * b; P.mode = "closed"; P.mouth = "flat"; }
 
-    if (st === "busy") {
-      if (k === "fe") { P.armDirect = true; P.arms = [t * 9, t * 9 + Math.PI]; P.tilt = s(t * 4.5) * .1; P.off = -Math.abs(s(t * 9)) * 4; }
-      else if (k === "be") { P.off = 0; P.sx = 1; P.sy = 1; P.tilt = s(t * 7) * .08; P.stomp = true; P.step = false; P.arms = [.9 + s(t * 7) * .5, .9 - s(t * 7) * .5]; P.mode = "effort"; P.mouth = "clench"; }
-      else if (k === "da") { P.roll = s(t * 3.2) * .85; P.off = 0; P.sx = 1; P.sy = 1; P.step = false; }
-      else if (k === "ops") { const burst = Math.pow(Math.max(0, s(t * 2.2)), 3); P.shx = s(t * 30) * 3 * burst; P.shake = Math.max(.25, burst); P.off = -Math.abs(s(t * 8)) * 2; P.sx = 1; P.sy = 1; if (burst > .3) { P.mode = "effort"; P.mouth = "clench"; } else P.mouth = "wide"; }
-      else if (k === "mo") { P.stalks = [s(t * 4.1) * .8, s(t * 5.3 + 1) * .8]; P.scan = [s(t * 6.3), Math.cos(t * 4.4) * .6]; P.arms = [1.6 + s(t * 11) * .7, 1.6 + s(t * 11 + 2) * .7]; }
-      else if (k === "doc") { P.off = 0; P.sx = 1; P.sy = 1; P.tilt = s(t * 3) * .14; P.scan = [s(t * 5), .2]; P.step = false; P.arms = [2.75 + s(t * 9) * .08, 2.75 + s(t * 9 + 1) * .08]; P.bigSweat = true; P.mouth = "wavy"; }
-      else if (k === "misc") { const b = Math.abs(s(t * 9)); P.off = -b * 12; P.sx = 1 + .1 * Math.pow(1 - b, 3); P.sy = 1 / P.sx; P.arms = [2 + s(t * 18) * .8, 2 - s(t * 18) * .8]; P.mode = "effort"; }
+    if (st === "busy" && I.act) busyAct(P, I.act, I.actT || 0, t, sp);
+    if (st === "think") {
+      const a = I.act || "ponder", at = I.actT || 0;
+      // Scratches its head with one paw, ear twitching.
+      if (a === "scratch") { P.arms = sp.side < 0 ? [3.0 + s(t * 14) * .12, .35] : [.35, 3.0 + s(t * 14) * .12]; P.tilt = -.15 * sp.side; P.scan = [.3 * sp.side, -.5]; P.mouth = "wavy"; P.earT = .35 + Math.max(0, s(t * 14)) * .25; }
+      // Paces slowly back and forth, eyes on the floor.
+      else if (a === "mull") { P.hx = s(at * .7) * 22; P.tilt = Math.cos(at * .7) * .05; P.step = true; P.off = -Math.abs(s(t * 5)) * 1.5; P.scan = [s(at * .7) * .4, .6]; P.arms = [.6, .6]; }
+      // Stares up into space.
+      else if (a === "stare") { P.tilt = 0; P.scan = [.15, -1]; P.mouth = "o"; P.sy = 1.03; P.stalks = [-.25, .25]; }
     }
-    if (st === "wait" && k === "be") { P.akimbo = true; P.mouth = "flat"; P.tilt = 0; }
+    if (st === "wait") {
+      const a = I.act || "tap";
+      if (k === "be" && a !== "beckon") { P.akimbo = true; P.mouth = "flat"; P.tilt = 0; }
+      // Taps a foot, arms folded down.
+      if (a === "tap") { P.tap = true; P.arms = [.3, .3]; P.tilt = s(t * 1.2) * .04; }
+      // Waves you over, bigger and bouncier.
+      else if (a === "beckon") { const up = 2.4 + s(t * 9) * .5; P.arms = sp.side < 0 ? [up, .35] : [.35, up]; P.off = -Math.abs(s(t * 4.5)) * 4; P.mouth = "open"; }
+      // Sits down and keeps looking at you.
+      else if (a === "sit") { P.sy = .9; P.sx = 1.06; P.arms = [.2, .2]; P.mouth = "small"; P.tilt = s(t * .9) * .05; }
+    }
     if (st === "done" && stT < 1.6) {
-      if (k === "fe") { const p = (t % 2) / 2; if (p < .4) P.sx = Math.cos(p / .4 * Math.PI * 2); }
+      if (k === "fe") { const p = (t % 2) / 2; if (p < .4) { P.yaw = easeInOut(p / .4) * Math.PI * 2; P.yawDirect = true; } }
       if (k === "da") P.off = -Math.abs(s(t * 5)) * 14;
       if (k === "mo") P.stalks = [s(t * 8) * .3, -s(t * 8) * .3];
       if (k === "doc") P.off = -6 - s(t * 3) * 3;
@@ -144,14 +235,14 @@
   }
   // Subagent hopper: same body and head features, no limbs, keeps bouncing next to its parent.
   function hopPose(I, st, t, stT) {
-    const P = pose(I, st, t, stT); P.roll = 0; P.akimbo = false; P.hold = false; P.armDirect = false;
+    const P = pose(I, st, t, stT); P.roll = 0; P.akimbo = false; P.hold = false; P.armDirect = false; P.wipe = false; P.blast = 0; P.yaw = P.yawDirect ? P.yaw : undefined;
     let R = { busy: [2.6, 15], wait: [1, 4], alert: [2.4, 20], think: [.6, 3], idle: [.8, 5], walk: [2.5, 8], run: [3, 14] }[st];
     if (st === "done" && stT < 1.6) R = [1.5, 11];
     P.hx = 0;
     if (R) {
       const hh = (t * R[0]) % 1; P.off = -Math.sin(Math.PI * hh) * R[1] * (1 - .6 * P.anger);
       const land = hh < .1 || hh > .9, sq = land ? 1.16 : .95; P.sx = sq * (1 + .3 * P.anger); P.sy = (1 / sq) * (1 + .3 * P.anger);
-      P.hx = Math.sin(t * R[0] * .5) * 10; P.tilt = 0; P.shx = 0; if (st === "done") P.sx *= Math.cos(hh * Math.PI * 2);
+      P.hx = Math.sin(t * R[0] * .5) * 10; P.tilt = 0; P.shx = 0; if (st === "done") { P.yaw = hh * Math.PI * 2; P.yawDirect = true; }
     }
     return P;
   }
@@ -182,23 +273,475 @@
     const q = bz(P0, P1, P2, P3, .93); let dx = P3[0] - q[0], dy = P3[1] - q[1]; const m = Math.hypot(dx, dy) || 1; dx /= m; dy /= m;
     L.fillStyle = sp.acc; L.beginPath(); L.moveTo(P3[0] - dy * S * .11, P3[1] + dx * S * .11); L.lineTo(P3[0] + dx * S * .2 * (1 + pf), P3[1] + dy * S * .2 * (1 + pf)); L.lineTo(P3[0] + dy * S * .11, P3[1] - dx * S * .11); L.closePath(); L.fill();
   }
-  function drawLimbs(L, sp, I, S, cy, t, P) {
-    const a = sp.sh.a * S, b = sp.sh.b * S; L.strokeStyle = sp.c.b; L.lineCap = "round";
-    if (sp.legs) {
-      L.lineWidth = S * .17; L.beginPath();
-      [-1, 1].forEach((sd, k) => { let lift = 0; if (P.stomp) lift = Math.max(0, Math.sin(t * 7) * (k ? -1 : 1)) * .2 * S; else if (P.step) lift = Math.max(0, Math.sin(t * 14 + k * Math.PI)) * .08 * S; const x = sd * a * .38; L.moveTo(x, cy + b * .8); L.lineTo(x, -S * .08 - lift); });
+  // States in which the pet turns toward where it's walking.
+  const TURNS = new Set(["walk", "run", "think", "busy", "idle", "wait", "alert"]);
+  // Limbs follow the turn: legs swing round under the body, arms sit on the sides, so an arm that has
+  // come round to the viewer's side is drawn in front of the body (in the darker shade to stay visible).
+  const LEG_PHI = Math.asin(.38);
+  function drawLimbs(L, sp, I, S, cy, t, P, layer) {
+    const a = sp.sh.a * S, b = sp.sh.b * S, yaw = I.yaw || 0, cyw = Math.cos(yaw), syw = Math.sin(yaw);
+    L.lineCap = "round";
+    // Asleep under the blanket: legs are tucked in.
+    if (layer === "back" && sp.legs && !P.zz) {
+      L.strokeStyle = sp.c.b; L.lineWidth = S * .17; L.beginPath();
+      [-1, 1].forEach((sd, k) => {
+        let lift = 0;
+        if (P.stomp) lift = Math.max(0, Math.sin(t * 7) * (k ? -1 : 1)) * .2 * S;
+        else if (P.tap) lift = sd === sp.side ? Math.pow(Math.max(0, Math.sin(t * 9)), 2) * .09 * S : 0;
+        else if (P.step) lift = Math.max(0, Math.sin(t * 14 + k * Math.PI)) * .08 * S;
+        const x = a * Math.sin(sd * LEG_PHI + yaw); L.moveTo(x, cy + b * .8); L.lineTo(x, -S * .08 - lift);
+      });
       L.stroke();
     }
     if (!sp.arms || P.hold) return;
-    const len = sp.arms.len * S; L.lineWidth = sp.arms.w * S; L.beginPath();
+    const len = sp.arms.len * S; L.lineWidth = sp.arms.w * S;
     [-1, 1].forEach((sd, k) => {
-      const rx = sd * a * .9, ry = cy + S * .12;
-      if (P.akimbo) { L.moveTo(rx, ry); L.quadraticCurveTo(sd * (a + S * .42), cy + b * .15, sd * a * .97, cy + b * .5); return; }
-      const ang = I.arm[k], ex = rx + sd * Math.sin(ang) * len, ey = ry + Math.cos(ang) * len;
-      L.moveTo(rx, ry); L.quadraticCurveTo((rx + ex) / 2 + sd * S * .06, (ry + ey) / 2, ex, ey);
+      const front = -sd * syw > .15;
+      if (front !== (layer === "front")) return;
+      L.strokeStyle = front ? sp.c.s : sp.c.b; L.beginPath();
+      const rx = sd * a * .9 * cyw, ry = cy + S * .12;
+      if (P.akimbo) { L.moveTo(rx, ry); L.quadraticCurveTo(sd * (a + S * .42) * cyw, cy + b * .15, sd * a * .97 * cyw, cy + b * .5); L.stroke(); return; }
+      const ang = I.arm[k], ex = rx + sd * Math.sin(ang) * len * cyw, ey = ry + Math.cos(ang) * len;
+      L.moveTo(rx, ry); L.quadraticCurveTo((rx + ex) / 2 + sd * S * .06 * cyw, (ry + ey) / 2, ex, ey);
+      L.stroke();
     });
-    L.stroke();
   }
+  // Where the working hand ends up, in body coordinates.
+  function handAt(sp, I, S, cy, k) {
+    const a = sp.sh.a * S, sd = k ? 1 : -1, cyw = Math.cos(I.yaw || 0), len = sp.arms.len * S;
+    const rx = sd * a * .9 * cyw, ry = cy + S * .12;
+    return [rx + sd * Math.sin(I.arm[k]) * len * cyw, ry + Math.cos(I.arm[k]) * len];
+  }
+  // The tail sits round the back; when the pet turns it swings across and, past the side, comes in front.
+  function tailTurn(sp, yaw) {
+    const ts = -sp.side, ph = ts * (Math.PI - Math.asin(sp.tail === "short" ? .98 : .75));
+    return { u: Math.sin(ph + yaw) / Math.sin(ph), front: Math.cos(ph + yaw) > 0 };
+  }
+
+  // ---------- turning round ----------
+  // The body outline barely changes when a round creature turns, so only what's painted on it moves:
+  // face, belly, spots and head features are drawn flat into a decal canvas first, then copied back in
+  // thin vertical strips, each slid to where that slice of the body surface ends up after the turn.
+  const HALF_PI = Math.PI / 2, WRAP_EXT = .55, STRIPS = 30;
+  function wrapX(ph) { const m = Math.abs(ph); return m <= HALF_PI ? Math.sin(ph) : Math.sign(ph) * (1 + (m - HALF_PI) * .9); }
+  function ensureDecals(I) {
+    const w = I.L.canvas.width, h = I.L.canvas.height;
+    if (I.D && I.D.canvas.width === w && I.D.canvas.height === h) return;
+    const mk = () => { const c = document.createElement("canvas"); c.width = w; c.height = h; return c.getContext("2d"); };
+    I.D = mk(); I.T = mk();
+  }
+  function beginDecal(D, I) { D.setTransform(1, 0, 0, 1, 0, 0); D.clearRect(0, 0, D.canvas.width, D.canvas.height); D.setTransform(I.pr, 0, 0, I.pr, (I.LW / 2) * I.pr, (I.LH - 8) * I.pr); }
+  // front: only the half now facing the viewer (the rest is hidden behind the body anyway).
+  function wrapDecal(L, D, I, R, yaw, front) {
+    const pr = I.pr, LX = I.LW / 2, LGY = I.LH - 8, PH = HALF_PI + WRAP_EXT, H = D.canvas.height;
+    for (let i = 0; i < STRIPS; i++) {
+      const p0 = -PH + 2 * PH * i / STRIPS, p1 = p0 + 2 * PH / STRIPS, depth = Math.cos((p0 + p1) / 2 + yaw);
+      if (front && depth < .02) continue;
+      const s0 = R * wrapX(p0), s1 = R * wrapX(p1);
+      const d0 = R * Math.sin(p0 + yaw) * (wrapX(p0) / Math.sin(p0) || 1), d1 = R * Math.sin(p1 + yaw) * (wrapX(p1) / Math.sin(p1) || 1);
+      const dw = Math.abs(d1 - d0), sw = Math.abs(s1 - s0) * pr;
+      if (dw < .03 || sw < .3) continue;
+      L.globalAlpha = front ? Math.min(1, depth * 6) : 1;
+      L.drawImage(D.canvas, (LX + Math.min(s0, s1)) * pr, 0, sw, H, Math.min(d0, d1) - .25, -LGY, dw + .5, I.LH);
+    }
+    L.globalAlpha = 1;
+  }
+  function drawSkin(L, sp, S, cy) {
+    const a = sp.sh.a, b = sp.sh.b, c = sp.c;
+    if (sp.skin === "belly") { L.fillStyle = CREAM; L.beginPath(); L.ellipse(0, cy + b * S * .55, a * S * .6, b * S * .42, 0, 0, 7); L.fill(); }
+    if (sp.skin === "spots") { L.fillStyle = c.s; sp.spots.forEach((p) => { L.beginPath(); L.arc(p[0] * a * S, cy + p[1] * b * S, p[2] * S, 0, 7); L.fill(); }); }
+  }
+
+  // ---------- busy scenes: little props the pet plays with while it works ----------
+  // Props are drawn into the creature's own layer, so they get the same paper grain as the pet.
+  // Ground frame: origin at the pet's centre on the ground, x to the right, y down. ps is the side the
+  // props are on, k the arm that does the work, g.hand where that hand is.
+  const PROP = {
+    wood: "#C9A16B", woodD: "#9E7843", water: "#A9D8F0", waterD: "#78BDE3", pot: "#D98A5E", potD: "#B66A40", soil: "#6E5034",
+    leaf: "#7DBE5A", leafD: "#5C9B3F", can: "#7FB4CC", canD: "#5A93AE", dirt: "#9B7650", hole: "#4A3826",
+    snow: "#F7FAFC", snowD: "#C9DCEA", metal: "#B9C4CC", metalD: "#8C99A4", line: "rgba(70,72,82,.6)", paperD: "#E2DCCD",
+  };
+  const FUN = ["#E4572E", "#F2B134", "#4BA3D9", "#8CC63F", "#8A6FC2", "#F06C8F"];
+  function rrect(L, x, y, w, h, r) { L.beginPath(); L.moveTo(x + r, y); L.arcTo(x + w, y, x + w, y + h, r); L.arcTo(x + w, y + h, x, y + h, r); L.arcTo(x, y + h, x, y, r); L.arcTo(x, y, x + w, y, r); L.closePath(); }
+  function stick(L, x0, y0, x1, y1, w, col) { L.strokeStyle = col; L.lineWidth = w; L.lineCap = "round"; L.beginPath(); L.moveTo(x0, y0); L.lineTo(x1, y1); L.stroke(); }
+  function crossed(g, at) { return g.prevU < at && g.u >= at; }
+
+  function drawCatch(L, x, y, r, rot, kind) {
+    L.save(); L.translate(x, y); L.rotate(rot);
+    if (kind === 2) { L.fillStyle = "#8C7A64"; rrect(L, -r * .55, -r * 1.1, r * .9, r * 1.5, r * .25); L.fill(); rrect(L, -r * .55, -r * .05, r * 1.7, r * .62, r * .3); L.fill(); }
+    else {
+      L.fillStyle = kind ? "#4BA3D9" : "#F28C28";
+      L.beginPath(); L.ellipse(0, 0, r * 1.1, r * .62, 0, 0, 7); L.fill();
+      L.beginPath(); L.moveTo(-r * .85, 0); L.lineTo(-r * 1.7, -r * .55); L.lineTo(-r * 1.7, r * .55); L.closePath(); L.fill();
+      L.fillStyle = INK; L.beginPath(); L.arc(r * .55, -r * .12, Math.max(.8, r * .14), 0, 7); L.fill();
+    }
+    L.restore();
+  }
+  function drawTreasure(L, x, y, r, rot, kind) {
+    L.save(); L.translate(x, y); L.rotate(rot);
+    if (kind === 0) star(L, 0, 0, r, "#F2B134");
+    else if (kind === 1) { L.fillStyle = "#4BA3D9"; L.beginPath(); L.moveTo(0, -r); L.lineTo(r * .8, -r * .2); L.lineTo(0, r); L.lineTo(-r * .8, -r * .2); L.closePath(); L.fill(); L.fillStyle = "rgba(255,255,255,.6)"; L.beginPath(); L.moveTo(-r * .3, -r * .45); L.lineTo(0, -r * .75); L.lineTo(r * .15, -r * .3); L.closePath(); L.fill(); }
+    else { L.fillStyle = CREAM; rrect(L, -r * .9, -r * .2, r * 1.8, r * .4, r * .2); L.fill(); [-1, 1].forEach((sd) => [-1, 1].forEach((v) => { L.beginPath(); L.arc(sd * r * .9, v * r * .22, r * .26, 0, 7); L.fill(); })); }
+    L.restore();
+  }
+  // Doodles for the easel, in 0..1 paper coordinates, as lists of strokes.
+  const DOODLES = (function () {
+    const circle = (cx, cy, r, n) => Array.from({ length: n + 1 }, (_, i) => [cx + Math.cos(i / n * 6.283 - 1.57) * r, cy + Math.sin(i / n * 6.283 - 1.57) * r]);
+    const sun = [circle(.5, .45, .19, 18)];
+    for (let i = 0; i < 7; i++) { const an = i / 7 * 6.283; sun.push([[.5 + Math.cos(an) * .27, .45 + Math.sin(an) * .27], [.5 + Math.cos(an) * .38, .45 + Math.sin(an) * .38]]); }
+    const flower = [[[.5, .95], [.52, .7], [.5, .5]], [[.5, .78], [.66, .68]]];
+    for (let i = 0; i < 5; i++) { const an = i / 5 * 6.283 - 1.57; flower.push(circle(.5 + Math.cos(an) * .15, .34 + Math.sin(an) * .15, .1, 10)); }
+    const house = [[[.18, .9], [.18, .52], [.5, .22], [.82, .52], [.82, .9], [.18, .9]], [[.42, .9], [.42, .68], [.58, .68], [.58, .9]], [[.66, .3], [.66, .14], [.74, .14], [.74, .38]]];
+    const heart = [Array.from({ length: 31 }, (_, i) => { const u = i / 30 * 6.283, x = 16 * Math.pow(Math.sin(u), 3), y = 13 * Math.cos(u) - 5 * Math.cos(2 * u) - 2 * Math.cos(3 * u) - Math.cos(4 * u); return [.5 + x / 40, .5 - y / 40]; })];
+    return [sun, flower, house, heart].map((strokes) => {
+      let total = 0;
+      const lens = strokes.map((st) => { let l = 0; for (let i = 1; i < st.length; i++) l += Math.hypot(st[i][0] - st[i - 1][0], st[i][1] - st[i - 1][1]); total += l; return l; });
+      return { strokes, lens, total };
+    });
+  })();
+  // Draws a doodle up to progress p (0..1) inside the rect; returns where the pen is.
+  function drawDoodle(L, d, p, x0, y0, w, h, col, lw) {
+    let left = d.total * p, pen = null;
+    L.strokeStyle = col; L.lineWidth = lw; L.lineCap = "round"; L.lineJoin = "round";
+    for (let si = 0; si < d.strokes.length && left > 0; si++) {
+      const st = d.strokes[si];
+      L.beginPath(); L.moveTo(x0 + st[0][0] * w, y0 + st[0][1] * h); pen = [x0 + st[0][0] * w, y0 + st[0][1] * h];
+      for (let i = 1; i < st.length && left > 0; i++) {
+        const sl = Math.hypot(st[i][0] - st[i - 1][0], st[i][1] - st[i - 1][1]), f = Math.min(1, left / (sl || 1));
+        pen = [x0 + (st[i - 1][0] + (st[i][0] - st[i - 1][0]) * f) * w, y0 + (st[i - 1][1] + (st[i][1] - st[i - 1][1]) * f) * h];
+        L.lineTo(pen[0], pen[1]); left -= sl;
+      }
+      L.stroke();
+    }
+    return pen;
+  }
+
+  const SCENES = {
+    // Fishing in a puddle: waits, the float bobs, a nibble, a yank, and something flies out.
+    fish: {
+      pose(P, g) {
+        const u = g.u, bite = u > 4.3 && u < 5, yank = u >= 5 && u < 5.5;
+        P.sy = .94; P.sx = 1.05; P.off = 0; P.step = false; P.yaw = g.ps * .45; P.flush = .4; P.mouth = "small";
+        P.arms[1 - g.k] = .45; g.armTo(yank ? 2.7 : bite ? 2.0 : 2.15 + Math.sin(g.t * 1.3) * .05);
+        P.scan = [g.ps * .7, .45];
+        if (bite) { P.mouth = "o"; P.earT = 0; P.scan = [g.ps * .8, .7]; }
+        if (yank) { P.off = -5; P.mode = "effort"; P.mouth = "open"; }
+        if (u >= 5.5) { const boot = g.n % 3 === 2; P.mode = boot ? "open" : "happy"; P.mouth = boot ? "wavy" : "smile"; P.scan = [0, -.6]; if (!boot) P.off = -Math.abs(Math.sin((u - 5.5) * 7)) * 5; }
+      },
+      back(L, g) {
+        const S = g.S, px = g.ps * (g.A + 1.75 * S), rx = .78 * S, ry = .2 * S;
+        L.fillStyle = PROP.waterD; L.beginPath(); L.ellipse(px, -1, rx + 2, ry + 2, 0, 0, 7); L.fill();
+        L.fillStyle = PROP.water; L.beginPath(); L.ellipse(px, -2, rx, ry * .8, 0, 0, 7); L.fill();
+        const bx = px - g.ps * .15 * S;
+        L.strokeStyle = "rgba(255,255,255,.8)"; L.lineWidth = Math.max(1, S * .03);
+        for (let i = 0; i < 2; i++) { const r = (g.t * .6 + i * .5) % 1; L.globalAlpha = 1 - r; L.beginPath(); L.ellipse(bx, -2, S * (.08 + .45 * r), S * (.03 + .1 * r), 0, 0, 7); L.stroke(); }
+        L.globalAlpha = 1;
+      },
+      front(L, g) {
+        const S = g.S, u = g.u, ps = g.ps, H = g.hand, px = ps * (g.A + 1.75 * S);
+        const bite = u > 4.3 && u < 5, yank = u >= 5 && u < 5.5;
+        const ang = (yank ? 74 : 50) * Math.PI / 180, len = 1.45 * S;
+        const bend = bite ? .1 * S * (1 + Math.sin(g.t * 30)) : yank ? .16 * S : .03 * S;
+        const tx = H[0] + ps * Math.cos(ang) * len, ty = H[1] - Math.sin(ang) * len + bend;
+        L.strokeStyle = PROP.woodD; L.lineWidth = Math.max(1.4, S * .065); L.lineCap = "round";
+        L.beginPath(); L.moveTo(H[0], H[1]); L.quadraticCurveTo((H[0] + tx) / 2, (H[1] + ty) / 2 - bend * .5, tx, ty); L.stroke();
+        const bx = px - ps * .15 * S, by = -2 - S * .05 + Math.sin(g.t * 3) * S * .02 + (bite ? S * .06 * (.5 + .5 * Math.sin(g.t * 26)) : 0);
+        g.float = [bx, by];
+        L.strokeStyle = PROP.line; L.lineWidth = 1; L.beginPath(); L.moveTo(tx, ty);
+        if (u < 5) {
+          L.quadraticCurveTo((tx + bx) / 2, Math.max(ty, by) + S * .1, bx, by); L.stroke();
+          L.fillStyle = "#E4572E"; L.beginPath(); L.arc(bx, by, S * .075, Math.PI, 0); L.fill();
+          L.fillStyle = PAPER; L.beginPath(); L.arc(bx, by, S * .075, 0, Math.PI); L.fill();
+        } else if (u < 5.9) {
+          // The catch arcs up out of the water and over the pet's head.
+          const q = (u - 5) / .9, ex = -ps * .1 * S, ey = g.headY - .3 * S;
+          const cx = bx + (ex - bx) * q, cyy = by + (ey - by) * q - Math.sin(q * Math.PI) * S;
+          L.lineTo(cx, cyy); L.stroke();
+          drawCatch(L, cx, cyy, S * .16, -ps * q * 6.28, g.n % 3);
+          g.catchAt = [cx, cyy];
+        } else if (u < 6.6) {
+          const r = S * .16 * (1 - seg(u, 6.3, 6.6));
+          if (r > .5) drawCatch(L, -ps * .1 * S, g.headY - .3 * S + Math.sin(u * 8) * 2, r, 0, g.n % 3);
+        }
+      },
+      fx(g) {
+        if (g.float && (crossed(g, 4.3) || crossed(g, 5))) g.splash(g.float[0], g.float[1], 7);
+        if (crossed(g, 5.9) && g.n % 3 !== 2) g.sparkle(-g.ps * .1 * g.S, g.headY - .3 * g.S, 6);
+      },
+    },
+    // Watering a sprout in a pot until it flowers.
+    water: {
+      pose(P, g) {
+        const u = g.u, pour = u < 5.3;
+        P.step = false; P.yaw = g.ps * .4; P.off = pour ? 0 : -Math.abs(Math.sin(g.t * 5)) * 3; P.flush = .3;
+        P.arms[1 - g.k] = .4; g.armTo(pour ? 1.95 : 1.2);
+        P.scan = [g.ps * .7, .6]; P.mouth = pour ? "small" : "smile"; P.mode = u >= 5.3 && u < 7.4 ? "happy" : "open";
+      },
+      back(L, g) {
+        const S = g.S, u = g.u, px = g.ps * (g.A + 1.0 * S), gr = clamp01(u / 5.3), fade = 1 - seg(u, 7.4, 8), base = -S * .42;
+        if (fade > 0) {
+          const h = S * (.16 + .62 * gr) * fade, top = base - h, sway = S * .08 * Math.sin(g.t * 1.4);
+          L.strokeStyle = PROP.leafD; L.lineWidth = Math.max(1.2, S * .06); L.lineCap = "round";
+          L.beginPath(); L.moveTo(px, base); L.quadraticCurveTo(px + sway, base - h * .5, px + sway * .5, top); L.stroke();
+          const steps = [0, .4, .75];
+          steps.forEach((th, i) => {
+            if (gr < th) return;
+            const sz = S * .15 * fade * Math.min(1, (gr - th) * 5 + (i === 0 ? .4 : 0)), sd = i % 2 ? 1 : -1, ly = base - h * (.3 + .25 * i);
+            L.fillStyle = PROP.leaf; L.beginPath(); L.ellipse(px + sway * .4 + sd * sz * .9, ly, sz, sz * .45, sd * -.5, 0, 7); L.fill();
+          });
+          if (u >= 5.3) {
+            const fl = easeBack(seg(u, 5.3, 5.8)) * fade, pc = ["#F06C8F", "#F2B134", "#8A6FC2"][g.n % 3], fx = px + sway * .5;
+            L.fillStyle = pc;
+            for (let i = 0; i < 5; i++) { const an = i / 5 * 6.283 + g.t * .3; L.beginPath(); L.arc(fx + Math.cos(an) * S * .1 * fl, top + Math.sin(an) * S * .1 * fl, S * .08 * fl, 0, 7); L.fill(); }
+            L.fillStyle = g.n % 3 === 1 ? "#E4572E" : "#F2B134"; L.beginPath(); L.arc(fx, top, S * .06 * fl, 0, 7); L.fill();
+            g.flower = [fx, top];
+          }
+        }
+        // Pot.
+        L.fillStyle = PROP.pot; L.beginPath(); L.moveTo(px - S * .27, base + S * .06); L.lineTo(px + S * .27, base + S * .06); L.lineTo(px + S * .2, 0); L.lineTo(px - S * .2, 0); L.closePath(); L.fill();
+        L.fillStyle = PROP.potD; rrect(L, px - S * .33, base - S * .02, S * .66, S * .13, S * .04); L.fill();
+        L.fillStyle = PROP.soil; L.beginPath(); L.ellipse(px, base, S * .26, S * .045, 0, 0, 7); L.fill();
+      },
+      front(L, g) {
+        const S = g.S, u = g.u, ps = g.ps, H = g.hand, pour = u < 5.3;
+        const tilt = pour ? ps * (.45 + .06 * Math.sin(g.t * 3)) : 0, cx = H[0] + ps * S * .2, cyy = H[1] + S * .08;
+        L.save(); L.translate(cx, cyy); L.rotate(tilt);
+        L.fillStyle = PROP.canD; L.beginPath(); L.moveTo(ps * S * .12, -S * .02); L.lineTo(ps * S * .5, -S * .2); L.lineTo(ps * S * .53, -S * .13); L.lineTo(ps * S * .14, S * .08); L.closePath(); L.fill();
+        L.strokeStyle = PROP.canD; L.lineWidth = Math.max(1.2, S * .06); L.beginPath(); L.arc(0, -S * .14, S * .13, Math.PI * 1.05, Math.PI * 1.95); L.stroke();
+        L.fillStyle = PROP.can; rrect(L, -S * .2, -S * .15, S * .4, S * .3, S * .07); L.fill();
+        L.restore();
+        const sx = ps * S * .52, sy = -S * .17, c = Math.cos(tilt), sn = Math.sin(tilt);
+        g.spout = [cx + sx * c - sy * sn, cyy + sx * sn + sy * c];
+      },
+      fx(g) {
+        if (g.u < 5.3 && g.spout && g.every("drip", .05)) g.drop(g.spout[0], g.spout[1], g.ps * (20 + Math.random() * 20), 30, .35);
+        if (crossed(g, 5.45) && g.flower) g.sparkle(g.flower[0], g.flower[1], 6);
+      },
+    },
+    // Painting on a little easel with a long crayon; the doodle appears stroke by stroke.
+    paint: {
+      layout(g) {
+        const S = g.S, w = .95 * S, h = 1.1 * S, x0 = g.ps * (g.A + 1.12 * S) - w / 2, y0 = -1.5 * S;
+        return { S, w, h, x0, y0 };
+      },
+      pose(P, g) {
+        const u = g.u, drawing = u < 6.6;
+        P.step = false; P.yaw = g.ps * .5; P.arms[1 - g.k] = .35; P.flush = .3;
+        P.off = drawing ? -Math.abs(Math.sin(g.t * 6)) * 1.5 : -Math.abs(Math.sin(g.t * 5)) * 3;
+        P.mouth = drawing ? "flat" : "smile"; P.mode = drawing ? "open" : "happy"; P.scan = [g.ps * .8, -.1];
+        const pen = g.pen || [g.ps * (g.A + .9 * g.S), -g.S];
+        if (drawing) g.aimAt(pen[0], pen[1]); else g.armTo(.6);
+      },
+      back(L, g) {
+        const lay = this.layout(g), S = lay.S, u = g.u, n = g.n, d = DOODLES[n % DOODLES.length];
+        const lift = seg(u, 7.6, 8.4), cxp = lay.x0 + lay.w / 2;
+        // Easel legs.
+        stick(L, cxp - lay.w * .35, lay.y0 + lay.h * .6, cxp - lay.w * .5, 0, Math.max(1.2, S * .06), PROP.woodD);
+        stick(L, cxp + lay.w * .35, lay.y0 + lay.h * .6, cxp + lay.w * .5, 0, Math.max(1.2, S * .06), PROP.woodD);
+        stick(L, cxp, lay.y0 + lay.h * .5, cxp + g.ps * lay.w * .15, -1, Math.max(1, S * .05), PROP.wood);
+        // A fresh sheet underneath, the finished one lifting away.
+        L.fillStyle = PROP.paperD; L.fillRect(lay.x0 - 1, lay.y0 - 1, lay.w + 2, lay.h + 2);
+        L.fillStyle = PAPER; L.fillRect(lay.x0, lay.y0, lay.w, lay.h);
+        if (lift < 1) {
+          L.save(); L.globalAlpha = 1 - lift; L.translate(0, -lift * S * .5);
+          if (lift > 0) { L.fillStyle = PAPER; L.fillRect(lay.x0, lay.y0, lay.w, lay.h); }
+          g.pen = drawDoodle(L, d, clamp01(u / 6.4), lay.x0 + lay.w * .1, lay.y0 + lay.h * .1, lay.w * .8, lay.h * .8, FUN[(n * 2 + 1) % FUN.length], Math.max(1.3, S * .055));
+          L.restore();
+        }
+        stick(L, lay.x0 - S * .06, lay.y0 + lay.h + S * .02, lay.x0 + lay.w + S * .06, lay.y0 + lay.h + S * .02, Math.max(1.4, S * .07), PROP.wood);
+      },
+      front(L, g) {
+        if (g.u >= 6.6 || !g.pen) return;
+        const S = g.S, H = g.hand, p = g.pen, col = FUN[(g.n * 2 + 1) % FUN.length];
+        stick(L, H[0], H[1], p[0], p[1], Math.max(1.6, S * .08), PROP.wood);
+        const dx = p[0] - H[0], dy = p[1] - H[1], m = Math.hypot(dx, dy) || 1;
+        stick(L, p[0] - dx / m * S * .14, p[1] - dy / m * S * .14, p[0], p[1], Math.max(1.8, S * .09), col);
+      },
+    },
+    // Knitting a striped scarf that grows down to the ground and piles up.
+    knit: {
+      pose(P, g) {
+        const done = g.u >= 7.6;
+        P.sy = .92; P.sx = 1.06; P.off = 0; P.step = false; P.yaw = 0; P.hold = true; P.flush = .3;
+        P.scan = [Math.sin(g.t * 4) * .15, .8]; P.mouth = done ? "smile" : "flat"; P.mode = done ? "happy" : "open";
+      },
+      back(L, g) {
+        const S = g.S, gr = clamp01(g.u / 7.6), r = S * .26 * (1 - .35 * gr), bx = -g.ps * (g.A + .45 * S);
+        const col = FUN[(g.n + 2) % FUN.length];
+        L.fillStyle = col; L.beginPath(); L.arc(bx, -r, r, 0, 7); L.fill();
+        L.strokeStyle = "rgba(255,255,255,.45)"; L.lineWidth = Math.max(1, S * .03);
+        for (let i = 0; i < 3; i++) { L.beginPath(); L.arc(bx, -r, r * (.45 + i * .18), -.8 + i, 1.6 + i); L.stroke(); }
+        g.ball = [bx, -r * 1.6];
+      },
+      front(L, g) {
+        const S = g.S, u = g.u, ps = g.ps, sp = g.sp, gr = clamp01(u / 7.6), fade = 1 - seg(u, 8.3, 9);
+        const C = g.toGround(0, g.cy + g.B * .42), col = FUN[(g.n + 2) % FUN.length];
+        // Yarn from the ball to the needles.
+        if (g.ball) { L.strokeStyle = col; L.lineWidth = Math.max(1, S * .03); L.beginPath(); L.moveTo(g.ball[0], g.ball[1]); L.quadraticCurveTo((g.ball[0] + C[0]) / 2, -S * .1, C[0], C[1]); L.stroke(); }
+        // Scarf: straight down, then along the ground.
+        if (fade > 0) {
+          const total = S * (.15 + 1.6 * gr), down = Math.max(0, -S * .05 - C[1]), w = S * .34;
+          L.save(); L.globalAlpha = fade; L.lineCap = "butt"; L.lineJoin = "round"; L.lineWidth = w;
+          L.beginPath(); L.moveTo(C[0], C[1]);
+          if (total <= down) L.lineTo(C[0], C[1] + total); else { L.lineTo(C[0], C[1] + down); L.lineTo(C[0] + ps * (total - down), C[1] + down); }
+          L.strokeStyle = CREAM; L.stroke(); L.setLineDash([S * .12, S * .12]); L.strokeStyle = col; L.stroke(); L.setLineDash([]);
+          L.restore();
+        }
+        // Paws holding two needles that click against each other.
+        if (sp.arms) {
+          L.strokeStyle = sp.c.s; L.lineCap = "round"; L.lineWidth = sp.arms.w * S;
+          [-1, 1].forEach((sd) => { const sh = g.toGround(sd * g.A * .88, g.cy + S * .15); L.beginPath(); L.moveTo(sh[0], sh[1]); L.quadraticCurveTo(sh[0] + sd * S * .05, C[1] - S * .05, C[0] + sd * S * .2, C[1] - S * .02); L.stroke(); });
+        }
+        const click = Math.sin(g.t * 9) * .14;
+        [-1, 1].forEach((sd) => {
+          const an = sd * (.55 + click * sd), dx = Math.cos(an) * S * .48, dy = Math.sin(an) * S * .48;
+          stick(L, C[0] - dx, C[1] - dy, C[0] + dx, C[1] + dy, Math.max(1.2, S * .05), PROP.woodD);
+          L.fillStyle = PROP.wood; L.beginPath(); L.arc(C[0] - dx, C[1] - dy, S * .05, 0, 7); L.fill();
+        });
+      },
+    },
+    // Digging for treasure: shovel in, lever, fling the dirt over the shoulder; then something pops out.
+    shovel: {
+      geom(g) {
+        const S = g.S, u = g.u, ps = g.ps, v = (u % 1.1) / 1.1, digging = u < 5.5;
+        let tipY, beta;
+        if (!digging) { tipY = S * .05; beta = .12; }
+        else if (v < .45) { const q = v / .45; tipY = -S * .12 + S * .17 * q; beta = .3; }
+        else if (v < .75) { const q = (v - .45) / .3; tipY = S * .05 - S * .3 * q; beta = .3 + .45 * q; }
+        else { const q = (v - .75) / .25; tipY = -S * .25 + S * .13 * q; beta = .75 - .45 * q; }
+        const tx = ps * (g.A + .95 * S), dir = [-ps * Math.sin(beta), -Math.cos(beta)];
+        return { tx, tipY, dir, top: [tx + dir[0] * 1.4 * S, tipY + dir[1] * 1.4 * S], load: digging && v > .5 && v < .8 };
+      },
+      pose(P, g) {
+        const u = g.u, v = (u % 1.1) / 1.1, digging = u < 5.5, push = v < .45;
+        P.yaw = g.ps * .35; P.step = false; P.arms[1 - g.k] = .5;
+        if (digging) { P.sy = push ? .94 : 1.02; P.sx = push ? 1.04 : .98; P.off = push ? 0 : -3 * Math.sin((v - .45) / .55 * Math.PI); P.mode = push ? "effort" : "open"; P.mouth = push ? "clench" : "pant"; P.tilt = g.ps * (push ? .06 : -.04); }
+        else { P.mode = "happy"; P.mouth = "smile"; P.off = -Math.abs(Math.sin(g.t * 6)) * 5; P.scan = [g.ps * .5, -.6]; }
+        const gm = this.geom(g); g.aimAt(gm.top[0], gm.top[1]);
+      },
+      back(L, g) {
+        const S = g.S, u = g.u, ps = g.ps, digs = Math.min(5, Math.floor(u / 1.1)), fade = 1 - seg(u, 7.3, 8), gm = this.geom(g);
+        L.globalAlpha = fade;
+        L.fillStyle = PROP.hole; L.beginPath(); L.ellipse(gm.tx, -1, S * (.2 + .07 * digs), S * (.06 + .015 * digs), 0, 0, 7); L.fill();
+        const mx = -ps * (g.A + .55 * S), mh = S * (.06 + .05 * digs);
+        L.fillStyle = PROP.dirt; L.beginPath(); L.ellipse(mx, 0, S * (.22 + .05 * digs), mh, 0, Math.PI, 0); L.fill();
+        L.globalAlpha = 1;
+        if (u >= 5.5) {
+          const q = easeOut(seg(u, 5.5, 6.1)), r = S * .2 * easeBack(seg(u, 5.5, 6)) * (1 - seg(u, 7.3, 8));
+          if (r > .5) drawTreasure(L, gm.tx, -S * .1 - q * S * 1.1 + Math.sin(u * 4) * S * .04, r, Math.sin(u * 3) * .3, g.n % 3);
+          g.treasure = [gm.tx, -S * 1.2];
+        }
+      },
+      front(L, g) {
+        const S = g.S, H = g.hand, gm = this.geom(g), d = gm.dir;
+        const bx = gm.tx + d[0] * .4 * S, by = gm.tipY + d[1] * .4 * S;
+        // Handle runs from the blade to the paw, with a grip bar at the top.
+        stick(L, bx, by, H[0], H[1], Math.max(1.6, S * .08), PROP.woodD);
+        const hx = H[0] - d[0] * .05 * S, hy = H[1] - d[1] * .05 * S;
+        stick(L, hx - d[1] * .12 * S, hy + d[0] * .12 * S, hx + d[1] * .12 * S, hy - d[0] * .12 * S, Math.max(1.6, S * .08), PROP.woodD);
+        L.save(); L.translate(gm.tx + d[0] * .2 * S, gm.tipY + d[1] * .2 * S); L.rotate(Math.atan2(d[1], d[0]) + Math.PI / 2);
+        L.fillStyle = PROP.metal; L.beginPath(); L.moveTo(-S * .17, -S * .2); L.lineTo(S * .17, -S * .2); L.lineTo(S * .15, S * .1); L.quadraticCurveTo(0, S * .28, -S * .15, S * .1); L.closePath(); L.fill();
+        L.fillStyle = PROP.metalD; L.fillRect(-S * .17, -S * .24, S * .34, S * .06);
+        if (gm.load) { L.fillStyle = PROP.dirt; L.beginPath(); L.ellipse(0, -S * .02, S * .15, S * .09, 0, 0, 7); L.fill(); }
+        L.restore();
+        g.blade = [gm.tx + d[0] * .2 * S, gm.tipY + d[1] * .2 * S];
+      },
+      fx(g) {
+        if (g.u < 5.5 && g.blade && ((g.prevU % 1.1) / 1.1 < .75 && (g.u % 1.1) / 1.1 >= .75)) for (let i = 0; i < 7; i++) g.dirt(g.blade[0], g.blade[1], -g.ps * (110 + Math.random() * 110), -(220 + Math.random() * 120));
+        if (crossed(g, 5.6) && g.treasure) g.sparkle(g.treasure[0], g.treasure[1], 7);
+      },
+    },
+    // Stacking blocks: picks one off the pile, tosses it onto the tower; at four the tower topples.
+    blocks: {
+      geom(g) { const S = g.S, bs = S * .3; return { bs, tx: g.ps * (g.A + 1.0 * S), pile: g.ps * (g.A * .55 + .1 * S) }; },
+      pose(P, g) {
+        const u = g.u, gm = this.geom(g), S = g.S;
+        P.step = false; P.yaw = g.ps * .35; P.arms[1 - g.k] = .5;
+        if (u < 6) {
+          const i = Math.floor(u / 1.5), v = (u - i * 1.5) / 1.5;
+          if (v < .3) { g.aimAt(gm.pile, -gm.bs * (2 - Math.floor((3 - i) / 2)) - gm.bs * .2); P.sy = .95; P.sx = 1.03; }
+          else if (v < .6) g.armTo(2.4);
+          else if (v < .9) g.aimAt(gm.tx, -(i + 1) * gm.bs - S * .3);
+          else g.armTo(1.2);
+          P.mouth = v > .55 && v < .9 ? "o" : "flat"; P.scan = [g.ps * .7, v > .6 ? -.2 : .6];
+        } else if (u < 6.9) { P.scan = [g.ps * .8, -.3]; P.mouth = "wavy"; g.armTo(.5); P.tilt = -g.ps * .05; }
+        else if (u < 7.8) { P.mode = "shock"; P.mouth = "o"; P.earT = 0; P.off = -Math.sin(seg(u, 6.9, 7.4) * Math.PI) * 8; P.arms = [2.6, 2.6]; }
+        else { P.mode = "happy"; P.mouth = "smile"; P.off = -Math.abs(Math.sin(g.t * 6)) * 3; g.armTo(.5); }
+      },
+      front(L, g) {
+        const S = g.S, u = g.u, gm = this.geom(g), bs = gm.bs, ps = g.ps, n = g.n;
+        const col = (i) => FUN[(i + n) % FUN.length];
+        const block = (x, y, rot, i, alpha) => { L.save(); L.globalAlpha = alpha; L.translate(x, y); L.rotate(rot); L.fillStyle = col(i); rrect(L, -bs / 2, -bs / 2, bs, bs, bs * .18); L.fill(); L.fillStyle = "rgba(255,255,255,.35)"; L.fillRect(-bs * .3, -bs * .3, bs * .25, bs * .25); L.restore(); };
+        const placed = u < 6 ? Math.floor(u / 1.5) : 4, cur = Math.floor(u / 1.5), v = (u - cur * 1.5) / 1.5;
+        // Tower (or what's left of it).
+        const fadeOut = 1 - seg(u, 8.6, 10);
+        if (u < 6.9) {
+          const wob = u >= 6 ? ps * .06 * Math.sin((u - 6) * 16) * seg(u, 6, 6.9) : 0, pvx = gm.tx + ps * bs / 2;
+          L.save(); L.translate(pvx, 0); L.rotate(wob); L.translate(-pvx, 0);
+          for (let i = 0; i < placed; i++) block(gm.tx, -(i + .5) * bs, 0, i, 1);
+          L.restore();
+        } else {
+          const q = Math.min(1, Math.pow(seg(u, 6.9, 7.6), 2)), th = ps * q * Math.PI / 2, pvx = gm.tx + ps * bs / 2;
+          for (let i = 0; i < 4; i++) {
+            const lx = gm.tx - pvx, ly = -(i + .5) * bs, x = pvx + lx * Math.cos(th) - ly * Math.sin(th), y = lx * Math.sin(th) + ly * Math.cos(th);
+            const spread = seg(u, 7.6, 8) * i * bs * .25 * ps;
+            block(x + spread, Math.min(y, -bs / 2), th + (u > 7.6 ? ps * i * .2 * seg(u, 7.6, 8) : 0), i, fadeOut);
+          }
+        }
+        // Pile at its feet: blocks not picked up yet (it refills for the next round).
+        const refill = seg(u, 9.2, 10);
+        for (let j = 0; j < 4; j++) {
+          const i = 3 - j, picked = u < 6 ? (cur > i || (cur === i && v >= .3)) : true;
+          const a = picked ? refill : 1;
+          if (a <= 0) continue;
+          block(gm.pile + ps * (j % 2) * bs * 1.05, -bs / 2 - Math.floor(j / 2) * bs, (j === 3 ? .15 : 0) * ps, i, a);
+        }
+        // The block in hand, then flying onto the tower.
+        if (u < 6 && v >= .3 && v < .9) {
+          const H = g.hand, slot = [gm.tx, -(cur + .5) * bs];
+          if (v < .6) block(H[0], H[1] - bs * .3, 0, cur, 1);
+          else { const q = (v - .6) / .3, x = H[0] + (slot[0] - H[0]) * q, y = H[1] + (slot[1] - H[1]) * q - Math.sin(q * Math.PI) * S * .5; block(x, y, ps * q * 3.14, cur, 1); }
+        }
+        g.towerTop = [gm.tx, -(placed + .5) * bs];
+      },
+      fx(g) {
+        for (let i = 0; i < 4; i++) if (crossed(g, i * 1.5 + 1.35)) g.puff(g.ps * (g.A + 1.0 * g.S), -(i) * g.S * .3, 3);
+        if (crossed(g, 7.6)) g.puff(g.ps * (g.A + 1.6 * g.S), -2, 8);
+      },
+    },
+    // Rolling a snowball that keeps growing; when it's huge it rolls off and a new one starts.
+    ball: {
+      geom(g) {
+        const S = g.S, u = g.u, grow = clamp01(u / 6), away = easeIn(seg(u, 6, 7.2));
+        const r = u < 7.2 ? S * (.26 + .44 * grow) : S * .26 * easeBack(seg(u, 7.3, 7.8));
+        return { r, x: g.ps * (g.A + r + .02 * S + away * 2.6 * S), alpha: 1 - seg(u, 6.7, 7.2), away };
+      },
+      pose(P, g) {
+        const push = g.u < 6;
+        P.yaw = g.ps * .45; P.tilt = push ? g.ps * .14 : 0; P.step = push; P.off = push ? -Math.abs(Math.sin(g.t * 9)) * 1.5 : 0;
+        P.mode = push ? "effort" : "happy"; P.mouth = push ? "clench" : "smile"; P.flush = push ? .9 : .3;
+        // Both paws on the ball: the far arm has come round in front and reaches across the body.
+        if (g.sp.arms) { g.armTo(push ? 1.45 : .4); P.arms[1 - g.k] = push ? -1.25 : .4; }
+      },
+      back(L, g) {
+        const S = g.S, gm = this.geom(g), ps = g.ps;
+        if (gm.r < .5 || gm.alpha <= 0) return;
+        const rot = ps * (g.t * 1.6 + gm.away * 9);
+        L.save(); L.globalAlpha = gm.alpha;
+        L.fillStyle = PROP.snowD; L.beginPath(); L.arc(gm.x, -gm.r, gm.r, 0, 7); L.fill();
+        L.fillStyle = PROP.snow; L.beginPath(); L.arc(gm.x - gm.r * .1, -gm.r * 1.08, gm.r * .86, 0, 7); L.fill();
+        L.fillStyle = PROP.snowD;
+        for (let i = 0; i < 4; i++) { const an = rot + i * 1.57; L.beginPath(); L.arc(gm.x + Math.cos(an) * gm.r * .55, -gm.r + Math.sin(an) * gm.r * .55, Math.max(1, gm.r * .1), 0, 7); L.fill(); }
+        L.fillStyle = "#8C7A64"; const an = rot * 1.3; L.beginPath(); L.arc(gm.x + Math.cos(an) * gm.r * .7, -gm.r + Math.sin(an) * gm.r * .7, Math.max(1, gm.r * .07), 0, 7); L.fill();
+        L.restore();
+        g.ballFoot = [gm.x, -1];
+      },
+      fx(g) {
+        if (g.ballFoot && g.u < 7.2 && g.every("snow", g.u < 6 ? .12 : .05)) g.snow(g.ballFoot[0] - g.ps * g.S * .1, g.ballFoot[1]);
+      },
+    },
+  };
+
   function drop(X, x, y, r, ang, col) { X.save(); X.translate(x, y); X.rotate(ang); X.fillStyle = col; X.beginPath(); X.moveTo(0, -2.4 * r); X.bezierCurveTo(r * 1.1, -r * .8, r, r, 0, r); X.bezierCurveTo(-r, r, -r * 1.1, -r * .8, 0, -2.4 * r); X.fill(); X.restore(); }
   function drawEye(L, x, y, r, style, mode, lx, ly, t, sd) {
     L.lineCap = "round"; L.lineJoin = "round"; const lw = Math.max(1, r * .36);
@@ -336,12 +879,63 @@
     X.restore();
   }
 
-  function drawNest(X, x, y, pr) {
-    X.save(); X.setTransform(pr, 0, 0, pr, 0, 0);
-    X.fillStyle = "#C9A06B"; X.beginPath(); X.ellipse(x, y - 6, 66, 13, 0, 0, 7); X.fill();
-    X.strokeStyle = "#9A7246"; X.lineWidth = 2; X.lineCap = "round"; X.beginPath();
-    for (let i = 0; i < 10; i++) { const px = x - 58 + i * 12.5; X.moveTo(px, y - 14); X.quadraticCurveTo(px + 6, y - 2, px + 12, y - 12); }
-    X.stroke(); X.restore();
+  // ---------- bedtime: each sleeper gets its own cushion and blanket ----------
+  const CUSHIONS = [["#F1E4CC", "#D2BC93"], ["#E2EAF2", "#AFC3D8"], ["#ECE4F2", "#C6B6DA"], ["#E3EEDA", "#AFC79F"], ["#F4E1DE", "#D8B0AA"]];
+  // Soft pastel blankets with a slightly deeper hem, so they never compete with the pets' own colors.
+  const BLANKETS = [["#BFD9F2", "#8FB6DD"], ["#D9CFF2", "#AE9FDB"], ["#C4E6D6", "#8CC7AC"], ["#F6E2A8", "#E2C36B"], ["#F6CCDA", "#E29DB5"], ["#F5CDBF", "#E3A08A"]];
+  // A wide, low cushion with a stitched seam and corner tufts. k scales it in when the pet lies down.
+  function drawCushion(L, sp, S, x, y, k) {
+    const w = S * sp.sh.a * 1.5 * k, h = S * .42 * k;
+    const cc = CUSHIONS[sp.cozy % CUSHIONS.length];
+    L.save(); L.translate(x, y);
+    L.fillStyle = cc[0]; L.beginPath();
+    L.moveTo(-w, -h * .35);
+    L.quadraticCurveTo(-w * 1.04, -h * 1.05, -w * .55, -h);
+    L.quadraticCurveTo(0, -h * 1.25, w * .55, -h);
+    L.quadraticCurveTo(w * 1.04, -h * 1.05, w, -h * .35);
+    L.quadraticCurveTo(w * 1.03, h * .1, w * .6, h * .12);
+    L.quadraticCurveTo(0, h * .22, -w * .6, h * .12);
+    L.quadraticCurveTo(-w * 1.03, h * .1, -w, -h * .35);
+    L.closePath(); L.fill();
+    L.strokeStyle = cc[1]; L.lineWidth = Math.max(1, S * .035); L.lineCap = "round";
+    L.setLineDash([S * .08, S * .06]); L.beginPath(); L.moveTo(-w * .82, -h * .5); L.quadraticCurveTo(0, -h * .74, w * .82, -h * .5); L.stroke(); L.setLineDash([]);
+    L.fillStyle = cc[1]; [-1, 1].forEach((sd) => { L.beginPath(); L.arc(sd * w * .9, -h * .7, S * .05 * k, 0, 7); L.fill(); });
+    L.restore();
+  }
+  // A blanket tucked over the lower body. It follows the body's curve (clipped to a slightly larger
+  // outline), has a soft hem, and one corner drapes over the cushion. It breathes with the body.
+  function drawBlanket(L, sp, S, cy, t, k) {
+    const a = sp.sh.a * S, b = sp.sh.b * S, sd = sp.side;
+    const bc = BLANKETS[sp.cozy % BLANKETS.length];
+    const top = cy + b * (1.05 - .8 * Math.min(1, k)), bot = cy + b * 1.15;
+    L.save();
+    L.save(); L.translate(0, cy); L.scale(1.07, 1.05); L.translate(0, -cy); bodyPath(L, sp, S, cy); L.restore();
+    L.clip();
+    L.fillStyle = bc[0]; L.beginPath(); L.moveTo(-a * 1.3, bot);
+    for (let i = 0; i <= 8; i++) { const x = -a * 1.3 + 2.6 * a * i / 8; L.lineTo(x, top + Math.sin(i * 1.7 + t * .5) * S * .018); }
+    L.lineTo(a * 1.3, bot); L.closePath(); L.fill();
+    // Folded-over hem.
+    L.strokeStyle = bc[1]; L.lineWidth = S * .07; L.lineCap = "round";
+    L.beginPath(); L.moveTo(-a * 1.2, top + S * .05); L.quadraticCurveTo(0, top + S * .1, a * 1.2, top + S * .05); L.stroke();
+    // A few soft dots.
+    L.fillStyle = "rgba(255,255,255,.55)";
+    for (const d of [[-.5, .42], [.05, .58], [.52, .38], [-.18, .8], [.6, .78]]) { L.beginPath(); L.arc(d[0] * a, top + d[1] * (bot - top), S * .045, 0, 7); L.fill(); }
+    L.restore();
+    // One corner hangs over the side.
+    L.fillStyle = bc[0]; L.beginPath();
+    L.moveTo(sd * a * .82, top + S * .08);
+    L.quadraticCurveTo(sd * a * 1.18, top + S * .25, sd * a * 1.12, bot - S * .02);
+    L.lineTo(sd * a * .74, bot - S * .04); L.closePath(); L.fill();
+    L.strokeStyle = bc[1]; L.lineWidth = S * .035; L.beginPath(); L.moveTo(sd * a * 1.12, bot - S * .02); L.lineTo(sd * a * .74, bot - S * .04); L.stroke();
+  }
+  // Brow wipe: one paw comes in front of the face and sweeps across the forehead.
+  function drawWipe(L, sp, S, cy, ey, at) {
+    if (!sp.arms) return;
+    const a = sp.sh.a * S, sd = sp.side, q = Math.min(1, at / 1.6);
+    const sweep = Math.sin(q * Math.PI * 2.5);
+    const hx = sd * a * .1 - sd * a * .38 * sweep, hy = ey - S * .3;
+    L.strokeStyle = sp.c.s; L.lineCap = "round"; L.lineWidth = sp.arms.w * S;
+    L.beginPath(); L.moveTo(sd * a * .86, cy + S * .15); L.quadraticCurveTo(sd * a * 1.05, ey, hx, hy); L.stroke();
   }
 
   // ---------- particles in world coordinates ----------
@@ -357,6 +951,7 @@
         if (p.type === "sweat") drop(X, p.x, p.y, p.r, Math.atan2(-p.vy, -p.vx) + Math.PI / 2, SWEAT);
         else if (p.type === "steam") { X.fillStyle = "rgba(205,205,210,.8)"; X.beginPath(); X.arc(p.x, p.y, p.r, 0, 7); X.fill(); }
         else if (p.type === "dust") { X.fillStyle = "rgba(176,164,140,.55)"; X.beginPath(); X.arc(p.x, p.y, p.r, 0, 7); X.fill(); }
+        else if (p.type === "dirt") { X.fillStyle = "#8B6A45"; X.beginPath(); X.arc(p.x, p.y, p.r, 0, 7); X.fill(); }
         else if (p.type === "crumb") { X.save(); X.translate(p.x, p.y); X.rotate(p.a); X.fillStyle = PAPER; X.fillRect(-p.r, -p.r * .7, p.r * 2, p.r * 1.4); X.strokeStyle = "#B9B09C"; X.lineWidth = .6; X.strokeRect(-p.r, -p.r * .7, p.r * 2, p.r * 1.4); X.restore(); }
         else if (p.type === "spark") star(X, p.x, p.y, p.r, "#F2B134");
         else if (p.type === "hair") { X.strokeStyle = p.col; X.lineWidth = 1.6; X.lineCap = "round"; X.beginPath(); X.moveTo(p.x, p.y); X.lineTo(p.x + Math.cos(p.a) * 4, p.y + Math.sin(p.a) * 4); X.stroke(); }
@@ -396,55 +991,131 @@
     const S = sp.S * (hop ? .5 : 1) * gr * emS;
     if (hide || S < 1) return null;
 
+    // Rotate through activities while busy / thinking / waiting (env.act pins one, for the gallery).
+    if (!hop && ACTS[st]) {
+      if (env.act) {
+        let want = env.act === "sig" ? SIG_SCENE[sp.key] : env.act;
+        if (SCENES[want] && NEEDS_ARMS.has(want) && !sp.arms) want = "ball";
+        if (I.act !== want || I.actState !== st) { I.act = want; I.actState = st; I.actStart = T; }
+      } else if (I.actState !== st || !I.act || T > I.actUntil) {
+        if (I.actState !== st) I.act = null;
+        I.act = pickAct(st, I, env.tool, env.noProps);
+        I.actState = st;
+        I.actStart = T;
+        I.actUntil = T + actDuration(I.act);
+      }
+      I.actT = T - I.actStart;
+    } else if (!hop) {
+      I.act = null;
+      I.actState = null;
+    }
+
     const P = hop ? hopPose(I, st, t, stT) : pose(I, st, t, stT);
     P.off += emOff;
-    let mode = P.mode;
-    if (mode === "open" && T > I.blinkAt) { if (T > I.blinkAt + .13) I.blinkAt = T + 2 + Math.random() * 4; else mode = "blink"; }
+    // Asleep: a cushion pops in under it and it settles onto it.
+    if (P.zz) { if (!I.zzSince) I.zzSince = T; } else I.zzSince = 0;
+    const cozy = P.zz ? easeBack(clamp01((T - I.zzSince) / .4)) : 0;
+    if (P.zz) P.off -= S * .12 * Math.min(1, cozy);
     const e = Math.min(1, dt * 7);
     I.puff += (P.pt - I.puff) * e; I.earA += (P.earT - I.earA) * e; I.fall += (P.fall - I.fall) * Math.min(1, dt * 5); I.fringe += (P.fringe - I.fringe) * Math.min(1, dt * 4);
     I.roll += (P.roll - I.roll) * Math.min(1, dt * 10);
+    const pf = I.puff, a = sp.sh.a, b = sp.sh.b, legH = (sp.legs && !hop) ? .18 : .02, cy = -(b * S) - legH * S, fg = faceGeom(sp, S, cy);
+
+    // A busy scene poses the pet around its props (needs the body geometry to aim the working arm).
+    const scene = !hop && st === "busy" && !env.noProps ? SCENES[I.act] : null;
+    let g = null;
+    if (scene) {
+      if (!I.g || I.g.act !== I.act || I.g.start !== I.actStart) I.g = { act: I.act, start: I.actStart };
+      g = I.g;
+      const cyc = SCENE_TIME[I.act];
+      g.S = S; g.A = a * S; g.B = b * S; g.cy = cy; g.ps = sp.side; g.k = sp.side > 0 ? 1 : 0; g.t = t; g.sp = sp;
+      g.n = Math.floor(I.actT / cyc);
+      g.prevU = g.u === undefined ? -1 : g.u; g.u = I.actT % cyc; if (g.u < g.prevU) g.prevU = -1;
+      g.armTo = (ang) => { P.arms[g.k] = ang; };
+      g.aimAt = (tx, ty) => {
+        const sd = g.k ? 1 : -1, cyw = Math.max(.3, Math.abs(Math.cos(I.yaw))), lx0 = (tx - P.shx) / P.sx, ly0 = (ty - P.off) / P.sy;
+        P.arms[g.k] = Math.atan2(sd * (lx0 - sd * a * S * .9 * cyw) / cyw, ly0 - (cy + S * .12));
+      };
+      scene.pose(P, g);
+      g.headY = cy - b * S + P.off;
+    }
+    let mode = P.mode;
+    if (mode === "open" && T > I.blinkAt) { if (T > I.blinkAt + .13) I.blinkAt = T + 2 + Math.random() * 4; else mode = "blink"; }
+
+    // Facing: three-quarters toward where it's walking or toward its props; a spin turns it all the way round.
+    const wx = I.x + (P.hx || 0);
+    const moved = I.lastWx === undefined ? 0 : wx - I.lastWx;
+    I.lastWx = wx;
+    if (dt > 0 && Math.abs(moved) < 30) I.vx += (moved / dt - I.vx) * Math.min(1, dt * 6);
+    if (P.yawDirect) I.yaw = P.yaw;
+    else {
+      const want = P.yaw !== undefined ? P.yaw : TURNS.has(st) ? Math.max(-1, Math.min(1, I.vx / 70)) * .7 : 0;
+      I.yaw = Math.atan2(Math.sin(I.yaw), Math.cos(I.yaw));
+      I.yaw += (want - I.yaw) * Math.min(1, dt * 6);
+    }
     if (P.armDirect) { I.arm[0] = P.arms[0]; I.arm[1] = P.arms[1]; }
     else { const ea = Math.min(1, dt * 14); for (let k = 0; k < 2; k++) { const n = Math.atan2(Math.sin(I.arm[k]), Math.cos(I.arm[k])); I.arm[k] = n + (P.arms[k] - n) * ea; } }
     if (sp.tail === "long") { const tt = tailTarget(st, t); if (!I.tp) I.tp = tt.map((p) => p.slice()); const e2 = Math.min(1, dt * 5); I.tp.forEach((p, i) => { p[0] += (tt[i][0] - p[0]) * e2; p[1] += (tt[i][1] - p[1]) * e2; }); }
-    const pf = I.puff, a = sp.sh.a, b = sp.sh.b, legH = (sp.legs && !hop) ? .18 : .02, cy = -(b * S) - legH * S, fg = faceGeom(sp, S, cy);
-    const wx = I.x + (P.hx || 0);
     let lx = 0, ly = st === "wait" ? -.6 : 0;
     if (P.scan) { lx = P.scan[0]; ly = P.scan[1]; }
     else if (env.cursor && (mode === "open" || mode === "blink")) { const vx = env.cursor.x - wx, vy = env.cursor.y - (I.gy + P.off + cy), m = Math.hypot(vx, vy) || 1; lx = vx / m; ly = vy / m; }
     if (sp.eyes === "stalks") { const tg = st === "wait" ? [lx * .45, lx * .45] : P.stalks, es = Math.min(1, dt * 8); I.stalk[0] += (tg[0] - I.stalk[0]) * es; I.stalk[1] += (tg[1] - I.stalk[1]) * es; }
     const rollX = I.roll * a * S;
 
-    const L = I.L, LX = I.LW / 2, LGY = I.LH - 8, ox = wx - LX, oy = I.gy - LGY;
+    const L = I.L, LX = I.LW / 2, LGY = I.LH - 8, ox = wx - LX, oy = I.gy - LGY, GX = LX + rollX;
     L.setTransform(1, 0, 0, 1, 0, 0); L.clearRect(0, 0, L.canvas.width, L.canvas.height); L.setTransform(pr, 0, 0, pr, 0, 0);
     const fs = Math.abs(Math.sin(I.fall * 1.45));
-    L.fillStyle = "rgba(60,60,60,.22)"; L.beginPath(); L.ellipse(LX + rollX, LGY + 1, Math.max(4, S * a * 1.05 * (1 + P.off / 70) * (1 + fs * .35)), Math.max(1.5, 3.2 * S / 32), 0, 0, 7); L.fill();
+    L.fillStyle = "rgba(60,60,60,.22)"; L.beginPath(); L.ellipse(GX, LGY + 1, Math.max(4, S * a * 1.05 * (1 + P.off / 70) * (1 + fs * .35)), Math.max(1.5, 3.2 * S / 32), 0, 0, 7); L.fill();
+    if (cozy > 0) drawCushion(L, sp, S, GX, LGY, cozy);
 
+    // Body transform. Fainting rotates the body onto its side and re-centres it so it lies on the ground.
+    const phi = I.fall * 1.45 * sp.side, h = b + legH, ps = 1 + pf * .05;
+    const Bm = new DOMMatrix().translateSelf(GX + P.shx - h * S * Math.sin(phi), LGY + P.off - a * S * Math.abs(Math.sin(phi)) * .92).rotateSelf((phi + P.tilt * (1 - I.fall)) * 180 / Math.PI);
+    if (P.spin) Bm.translateSelf(0, cy).rotateSelf(P.spin * 180 / Math.PI).translateSelf(0, -cy);
+    Bm.scaleSelf(P.sx * ps, P.sy * ps);
+    if (g) {
+      g.toGround = (x, y) => { const q = Bm.transformPoint(new DOMPoint(x, y)); return [q.x - GX, q.y - LGY]; };
+      g.hand = sp.arms ? g.toGround(...handAt(sp, I, S, cy, g.k)) : [g.ps * a * S, cy];
+      if (scene.back) { L.save(); L.translate(GX, LGY); scene.back(L, g); L.restore(); }
+    }
+
+    const yaw = I.yaw, turned = Math.abs(Math.sin(yaw)) > .015 || Math.cos(yaw) < 0;
+    const tt = sp.tail && !hop ? tailTurn(sp, yaw) : null;
+    const tailNow = () => { L.save(); L.scale(tt.u, 1); drawTail(L, sp, I, S, cy, pf, t, st); L.restore(); };
     L.save();
-    // Fainting rotates the body onto its side and re-centres it so it lies on the ground.
-    const phi = I.fall * 1.45 * sp.side, h = b + legH;
-    L.translate(LX + P.shx + rollX - h * S * Math.sin(phi), LGY + P.off - a * S * Math.abs(Math.sin(phi)) * .92);
-    L.rotate(phi + P.tilt * (1 - I.fall));
-    if (P.spin) { L.translate(0, cy); L.rotate(P.spin); L.translate(0, -cy); }
-    const ps = 1 + pf * .05; L.scale(P.sx * ps, P.sy * ps);
-    if (!hop) { if (sp.tail) drawTail(L, sp, I, S, cy, pf, t, st); drawLimbs(L, sp, I, S, cy, t, P); }
+    L.setTransform(new DOMMatrix([pr, 0, 0, pr, 0, 0]).multiplySelf(Bm));
+    if (!hop) { if (tt && !tt.front) tailNow(); drawLimbs(L, sp, I, S, cy, t, P, "back"); }
     L.save(); L.translate(0, cy); L.rotate(I.roll); L.translate(0, -cy);
-    drawTop(L, sp, I, S, cy, t, mode, lx, ly, st);
+    if (turned) { ensureDecals(I); beginDecal(I.T, I); drawTop(I.T, sp, I, S, cy, t, mode, lx, ly, st); wrapDecal(L, I.T, I, a * S, yaw, false); }
+    else drawTop(L, sp, I, S, cy, t, mode, lx, ly, st);
     if (sp.skin === "spiky") drawSpikes(L, sp, S, cy, 1.2 * (1 + pf * 1.5), t, P.quiver);
     else if (pf > .05 && sp.skin !== "shaggy") drawSpikes(L, sp, S, cy, pf, t, 0);
     if (sp.skin === "shaggy") drawShag(L, sp, S, cy, pf, t, P.shake, false, 0);
     L.fillStyle = c.b; bodyPath(L, sp, S, cy); L.fill(); L.strokeStyle = c.b; L.lineWidth = S * .05; L.stroke();
     L.save(); bodyPath(L, sp, S, cy); L.clip();
-    if (sp.skin === "belly") { L.fillStyle = CREAM; L.beginPath(); L.ellipse(0, cy + b * S * .55, a * S * .6, b * S * .42, 0, 0, 7); L.fill(); }
-    if (sp.skin === "spots") { L.fillStyle = c.s; sp.spots.forEach((p) => { L.beginPath(); L.arc(p[0] * a * S, cy + p[1] * b * S, p[2] * S, 0, 7); L.fill(); }); }
+    if (!turned) drawSkin(L, sp, S, cy);
     L.globalAlpha = .22; L.fillStyle = c.s; L.beginPath(); L.ellipse(S * .35, cy + b * S * .85, a * S, b * S * .55, 0, 0, 7); L.fill(); L.globalAlpha = 1;
     L.restore();
-    drawFace(L, sp, S, cy, P, mode, lx, ly, t);
-    if (sp.skin === "shaggy") drawShag(L, sp, S, cy, pf, t, P.shake, true, I.fringe);
+    if (cozy > 0) drawBlanket(L, sp, S, cy, t, cozy);
+    if (turned) {
+      beginDecal(I.D, I);
+      drawSkin(I.D, sp, S, cy);
+      drawFace(I.D, sp, S, cy, P, mode, lx, ly, t);
+      if (sp.skin === "shaggy") drawShag(I.D, sp, S, cy, pf, t, P.shake, true, I.fringe);
+      L.save(); bodyPath(L, sp, S, cy); L.clip(); wrapDecal(L, I.D, I, a * S, yaw, true); L.restore();
+    } else {
+      drawFace(L, sp, S, cy, P, mode, lx, ly, t);
+      if (sp.skin === "shaggy") drawShag(L, sp, S, cy, pf, t, P.shake, true, I.fringe);
+    }
     if (P.food > 0) { drawFood(L, S, 0, fg.my + S * .22, P.food); if (P.hold && !hop) drawHold(L, sp, S, cy, fg.my + S * .22, foodR(S, P.food)); }
+    if (P.wipe && !hop) drawWipe(L, sp, S, cy, fg.ey, I.actT || 0);
     const M = L.getTransform(), hp = M.transformPoint(new DOMPoint(0, cy - b * S)), mp = M.transformPoint(new DOMPoint(0, fg.my));
     L.restore();
-    L.save(); L.globalCompositeOperation = "destination-out"; L.globalAlpha = .45; L.fillStyle = I.grain; L.fillRect(-I.LW, -I.LH, I.LW * 3, I.LH * 3); L.restore();
+    if (!hop) { drawLimbs(L, sp, I, S, cy, t, P, "front"); if (tt && tt.front) tailNow(); }
     L.restore();
+    if (g && scene.front) { L.save(); L.translate(GX, LGY); scene.front(L, g); L.restore(); }
+    // Paper grain over the whole layer, pet and props alike. It is fixed to the layer, so nothing shimmers.
+    L.save(); L.setTransform(pr, 0, 0, pr, 0, 0); L.globalCompositeOperation = "destination-out"; L.globalAlpha = .45; L.fillStyle = I.grain; L.fillRect(0, 0, I.LW, I.LH); L.restore();
 
     X.save(); X.setTransform(1, 0, 0, 1, 0, 0);
     if (clip && hole) { X.setTransform(pr, 0, 0, pr, 0, 0); const rr = holeR(sp, hole.op); holePath(X, hole.cx, hole.cy, rr[0], rr[1], sp.jag); X.setTransform(1, 0, 0, 1, 0, 0); X.clip(); }
@@ -455,8 +1126,10 @@
     if (st === "busy") {
       if (tick(I, "sw", dt, hop ? .3 : .13)) { const d = R() < .5 ? -1 : 1; parts.emit("sweat", hx + d * S * .3 * R(), hy + S * .3, d * (40 + R() * 55) * (hop ? .6 : 1), -(55 + R() * 45), .8, { g: 330, r: hop ? 1.3 : 2 }); }
       if (!hop && tick(I, "st", dt, .24)) parts.emit("steam", hx + (R() - .5) * S * .8, hy - 2, (R() - .5) * 12, -30, 1, { r: 2.5, grow: 8 });
-      if (["be", "misc", "da", "fe"].includes(sp.key) && tick(I, "du", dt, hop ? .4 : .18)) parts.emit("dust", wx + rollX + (R() * 2 - 1) * S * .7, I.gy, (R() - .5) * 40, -12, .5, { r: 2, grow: 7 });
+      if (["be", "misc", "da", "fe"].includes(sp.key) && (P.step || P.stomp || hop) && tick(I, "du", dt, hop ? .4 : .18)) parts.emit("dust", wx + rollX + (R() * 2 - 1) * S * .7, I.gy, (R() - .5) * 40, -12, .5, { r: 2, grow: 7 });
       if (sp.key === "ops" && !hop && P.shake > .3 && tick(I, "hr", dt, .07)) parts.emit("hair", hx + (R() - .5) * S * 1.6, hy + S * (.3 + R() * .8), (R() - .5) * 70, -25, .8, { g: 150, a: R() * 6, col: c.b });
+      if (P.blast > .3 && tick(I, "blast", dt, .025)) parts.emit("steam", hx + (R() - .5) * S * .5, hy - 4, (R() - .5) * 40, -100 - R() * 70, .9, { r: 3, grow: 11 });
+      if (P.sniff && tick(I, "sniff", dt, .45)) parts.emit("dust", mx + (R() - .5) * S * .5, I.gy - 1, (R() - .5) * 24, -8, .45, { r: 1.5, grow: 5 });
     }
     if (st === "compact") {
       const ph = stT % 4.5;
@@ -464,20 +1137,56 @@
       if (I.prevPh < 3 && ph >= 3) for (let i = 0; i < 3; i++) parts.emit("steam", mx + (i - 1) * 3, my - 2, (i - 1) * 14, -22 - i * 4, .9, { r: 2, grow: 6 });
       I.prevPh = ph;
     }
+    if (g && scene.fx) {
+      const W = (x, y) => [wx + rollX + x, I.gy + y];
+      g.every = (key, every) => tick(I, "sc-" + key, dt, every);
+      g.splash = (x, y, n) => { const p = W(x, y); for (let i = 0; i < n; i++) parts.emit("sweat", p[0], p[1], (R() - .5) * 90, -(60 + R() * 70), .5, { g: 380, r: 1.5 }); };
+      g.drop = (x, y, vx, vy, life) => { const p = W(x, y); parts.emit("sweat", p[0], p[1], vx, vy, life, { g: 520, r: 1.4 }); };
+      g.sparkle = (x, y, n) => { const p = W(x, y); for (let i = 0; i < n; i++) { const an = -Math.PI * (i / Math.max(1, n - 1)); parts.emit("spark", p[0], p[1], Math.cos(an) * 60, Math.sin(an) * 60 - 15, .7, { g: 60, r: 2.4 }); } };
+      g.dirt = (x, y, vx, vy) => { const p = W(x, y); parts.emit("dirt", p[0], p[1], vx, vy, .8, { g: 520, r: 1.6 + R() * 1.6 }); };
+      g.puff = (x, y, n) => { const p = W(x, y); for (let i = 0; i < n; i++) parts.emit("dust", p[0] + (R() - .5) * S * .4, p[1], (R() - .5) * 50, -10 - R() * 15, .5, { r: 2, grow: 7 }); };
+      g.snow = (x, y) => { const p = W(x, y); parts.emit("steam", p[0], p[1], -g.ps * (10 + R() * 25), -(10 + R() * 20), .6, { r: 1.8, grow: 4 }); };
+      scene.fx(g);
+    }
     if (st === "done" && !I.sparked) { I.sparked = true; for (let i = 0; i < 7; i++) { const an = -Math.PI * (i / 6); parts.emit("spark", hx, hy + S * .3, Math.cos(an) * 70, Math.sin(an) * 70 - 20, .8, { g: 60, r: hop ? 2 : 3 }); } }
     X.save(); X.setTransform(pr, 0, 0, pr, 0, 0);
     if (I.fall > .6) for (let i = 0; i < 3; i++) { const an = t * 3 + i * 2.094; X.globalAlpha = Math.sin(an) < 0 ? .5 : 1; star(X, hx + Math.cos(an) * S * .5, hy - S * .2 + Math.sin(an) * S * .14, Math.max(2, 3.6 * S / 32), "#F2B134"); }
     X.globalAlpha = 1;
+    // Snot bubble while asleep: grows with each breath, then pops.
+    if (P.zz && cozy >= 1 && !env.noBubbles) {
+      const cyc = (t * .14) % 1;
+      if (cyc < .75) {
+        const q = cyc / .75, r = S * (.04 + .2 * q) * (1 + .05 * Math.sin(t * 5.5));
+        const bxp = mx + S * .1 + r * .7, byp = my - S * .02;
+        X.fillStyle = "rgba(190,225,255,.35)"; X.strokeStyle = "rgba(110,170,230,.85)"; X.lineWidth = 1;
+        X.beginPath(); X.arc(bxp, byp, r, 0, 7); X.fill(); X.stroke();
+        X.strokeStyle = "rgba(255,255,255,.9)"; X.beginPath(); X.arc(bxp, byp, r * .65, Math.PI * 1.1, Math.PI * 1.45); X.stroke();
+        I.bubbleR = r; I.bubbleAt = [bxp, byp];
+      } else if (I.bubbleR) {
+        for (let i = 0; i < 6; i++) { const an = i / 6 * Math.PI * 2; parts.emit("sweat", I.bubbleAt[0] + Math.cos(an) * I.bubbleR, I.bubbleAt[1] + Math.sin(an) * I.bubbleR, Math.cos(an) * 50, Math.sin(an) * 50 - 20, .35, { g: 200, r: 1.1 }); }
+        I.bubbleR = 0;
+      }
+    }
     if (!hop && !env.noBubbles) {
       const bx = wx - S * 1.45, by = I.gy + P.off - (2 * b + legH) * S - S * .25;
       if (env.bubble === "alert") { const n = P.anger > .5 ? 2 : 1; X.strokeStyle = "#E4572E"; X.fillStyle = "#E4572E"; X.lineWidth = 3.2; X.lineCap = "round"; for (let i = 0; i < n; i++) { const qx = bx + i * 8; X.beginPath(); X.moveTo(qx, by - 16); X.lineTo(qx + 1, by - 5); X.stroke(); X.beginPath(); X.arc(qx + 1, by + 1, 1.9, 0, 7); X.fill(); } }
       else if (env.bubble === "wait") { X.fillStyle = c.b; X.font = "500 18px -apple-system, sans-serif"; X.fillText("?", bx - 4, by + 2); }
-      else if (P.zz) { const z = (t * .5) % 1; X.globalAlpha = Math.sin(z * Math.PI); X.fillStyle = c.b; X.font = "500 13px -apple-system, sans-serif"; X.fillText("z", bx + 2, by + 10 - z * 10); X.globalAlpha = 1; }
+      else if (P.zz) {
+        // Three z's of growing size drifting up and away.
+        X.fillStyle = c.s;
+        for (let i = 0; i < 3; i++) {
+          const z = (t * .3 + i / 3) % 1;
+          X.globalAlpha = Math.sin(z * Math.PI) * .9;
+          X.font = `600 ${Math.round(8 + z * 9)}px -apple-system, sans-serif`;
+          X.fillText("z", hx + S * .35 + z * S * .7, hy - 2 - z * S * .9);
+        }
+        X.globalAlpha = 1;
+      }
       if (P.think) { X.fillStyle = PAPER; X.strokeStyle = "#CFC8B8"; X.lineWidth = 1; const x0 = hx + S * .45, y0 = hy - S * .05; [[0, 0, 1.8], [6, -7, 2.6]].forEach((q) => { X.beginPath(); X.arc(x0 + q[0], y0 + q[1], q[2], 0, 7); X.fill(); X.stroke(); }); const cx = x0 + 18, cyy = y0 - 20; X.beginPath(); X.ellipse(cx, cyy, 15, 10, 0, 0, 7); X.fill(); X.stroke(); const n = Math.floor(t * 2.5) % 4; X.fillStyle = INK; for (let i = 0; i < n; i++) { X.beginPath(); X.arc(cx - 6 + i * 6, cyy, 1.6, 0, 7); X.fill(); } }
     }
     X.restore();
     return { x: wx + rollX, top: I.gy + P.off - (2 * b + legH) * S - S * .45, bottom: I.gy + 2, halfW: Math.max(S * a * 1.2, S) };
   }
 
-  window.Pets = { makeSpecies, makeCreature, renderCreature, drawNest, Particles, COLORS, TYPE_LABEL, SPECIES_NAME };
+  window.Pets = { makeSpecies, makeCreature, renderCreature, Particles, COLORS, TYPE_LABEL, SPECIES_NAME, ACTS };
 })();
