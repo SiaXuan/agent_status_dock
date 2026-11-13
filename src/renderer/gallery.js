@@ -12,7 +12,7 @@
     ["干活中：场景之间的小插曲"],
     ["busy", "spin", "转圈"], ["busy", "steam", "憋气冒烟"], ["busy", "wipe", "擦汗"], ["busy", "lookout", "踮脚张望"], ["busy", "sniff", "低头嗅"],
     ["走动"],
-    ["walk", null, "左右走，会转身"],
+    ["walk", null, "左右走，会转身"], ["idle", "turn", "慢慢转一圈"],
     ["思考中"],
     ["think", "ponder", "歪头想"], ["think", "scratch", "挠头"], ["think", "mull", "边走边想"], ["think", "stare", "发呆"],
     ["等你回复"],
@@ -90,7 +90,8 @@
       const loop = LOOP[c.st];
       const stT = loop ? age % loop : age;
       const sid = c.st + (loop ? Math.floor(age / loop) : "");
-      Pets.renderCreature(c.ctx, c.inst, T, dt, { st: c.st, act: c.act, bubble: c.st, stT, sid, cursor: null, pr, parts: c.parts });
+      const yaw = c.act === "turn" ? age * 1.2 : undefined;
+      Pets.renderCreature(c.ctx, c.inst, T, dt, { st: c.st, act: c.act, bubble: c.st, stT, sid, cursor: null, pr, parts: c.parts, yaw });
       c.parts.step(dt);
       c.parts.draw(c.ctx, pr);
     }

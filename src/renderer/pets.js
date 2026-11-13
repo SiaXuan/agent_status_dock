@@ -275,30 +275,27 @@
   }
   // States in which the pet turns toward where it's walking.
   const TURNS = new Set(["walk", "run", "think", "busy", "idle", "wait", "alert"]);
-  // Limbs follow the turn: legs swing round under the body, arms sit on the sides, so an arm that has
-  // come round to the viewer's side is drawn in front of the body (in the darker shade to stay visible).
-  const LEG_PHI = Math.asin(.38);
-  function drawLimbs(L, sp, I, S, cy, t, P, layer) {
-    const a = sp.sh.a * S, b = sp.sh.b * S, yaw = I.yaw || 0, cyw = Math.cos(yaw), syw = Math.sin(yaw);
+  // Limbs follow the turn: legs swing round under the body and the arms' shoulders swing in with it.
+  // Arms always stay behind the body so they never cut across it.
+  function drawLimbs(L, sp, I, S, cy, t, P) {
+    const a = sp.sh.a * S, b = sp.sh.b * S, cyw = Math.cos(I.yaw || 0);
     L.lineCap = "round";
     // Asleep under the blanket: legs are tucked in.
-    if (layer === "back" && sp.legs && !P.zz) {
+    if (sp.legs && !P.zz) {
       L.strokeStyle = sp.c.b; L.lineWidth = S * .17; L.beginPath();
       [-1, 1].forEach((sd, k) => {
         let lift = 0;
         if (P.stomp) lift = Math.max(0, Math.sin(t * 7) * (k ? -1 : 1)) * .2 * S;
         else if (P.tap) lift = sd === sp.side ? Math.pow(Math.max(0, Math.sin(t * 9)), 2) * .09 * S : 0;
         else if (P.step) lift = Math.max(0, Math.sin(t * 14 + k * Math.PI)) * .08 * S;
-        const x = a * Math.sin(sd * LEG_PHI + yaw); L.moveTo(x, cy + b * .8); L.lineTo(x, -S * .08 - lift);
+        const x = sd * a * .38 * cyw; L.moveTo(x, cy + b * .8); L.lineTo(x, -S * .08 - lift);
       });
       L.stroke();
     }
     if (!sp.arms || P.hold) return;
-    const len = sp.arms.len * S; L.lineWidth = sp.arms.w * S;
+    const len = sp.arms.len * S; L.lineWidth = sp.arms.w * S; L.strokeStyle = sp.c.b;
     [-1, 1].forEach((sd, k) => {
-      const front = -sd * syw > .15;
-      if (front !== (layer === "front")) return;
-      L.strokeStyle = front ? sp.c.s : sp.c.b; L.beginPath();
+      L.beginPath();
       const rx = sd * a * .9 * cyw, ry = cy + S * .12;
       if (P.akimbo) { L.moveTo(rx, ry); L.quadraticCurveTo(sd * (a + S * .42) * cyw, cy + b * .15, sd * a * .97 * cyw, cy + b * .5); L.stroke(); return; }
       const ang = I.arm[k], ex = rx + sd * Math.sin(ang) * len * cyw, ey = ry + Math.cos(ang) * len;
@@ -312,23 +309,25 @@
     const rx = sd * a * .9 * cyw, ry = cy + S * .12;
     return [rx + sd * Math.sin(I.arm[k]) * len * cyw, ry + Math.cos(I.arm[k]) * len];
   }
-  // The tail sits round the back; when the pet turns it swings across and, past the side, comes in front.
-  function tailTurn(sp, yaw) {
-    const ts = -sp.side, ph = ts * (Math.PI - Math.asin(sp.tail === "short" ? .98 : .75));
-    return { u: Math.sin(ph + yaw) / Math.sin(ph), front: Math.cos(ph + yaw) > 0 };
+  // The tail sits round the back and swings across as the pet turns. Like the arms it always stays
+  // behind the body, so only the part sticking out past the outline shows.
+  function tailScale(sp, yaw) {
+    const ph = -sp.side * (Math.PI - Math.asin(sp.tail === "short" ? .98 : .75));
+    return Math.sin(ph + yaw) / Math.sin(ph);
   }
 
   // ---------- turning round ----------
   // The body outline barely changes when a round creature turns, so only what's painted on it moves:
-  // face, belly, spots and head features are drawn flat into a decal canvas first, then copied back in
+  // face, belly and spots are drawn flat into a decal canvas first, then copied back in
   // thin vertical strips, each slid to where that slice of the body surface ends up after the turn.
+  // (Head features and limbs stick out of the body, so they rotate as objects instead; see drawTop.)
   const HALF_PI = Math.PI / 2, WRAP_EXT = .55, STRIPS = 30;
   function wrapX(ph) { const m = Math.abs(ph); return m <= HALF_PI ? Math.sin(ph) : Math.sign(ph) * (1 + (m - HALF_PI) * .9); }
   function ensureDecals(I) {
     const w = I.L.canvas.width, h = I.L.canvas.height;
     if (I.D && I.D.canvas.width === w && I.D.canvas.height === h) return;
     const mk = () => { const c = document.createElement("canvas"); c.width = w; c.height = h; return c.getContext("2d"); };
-    I.D = mk(); I.T = mk();
+    I.D = mk();
   }
   function beginDecal(D, I) { D.setTransform(1, 0, 0, 1, 0, 0); D.clearRect(0, 0, D.canvas.width, D.canvas.height); D.setTransform(I.pr, 0, 0, I.pr, (I.LW / 2) * I.pr, (I.LH - 8) * I.pr); }
   // front: only the half now facing the viewer (the rest is hidden behind the body anyway).
@@ -720,8 +719,7 @@
         const push = g.u < 6;
         P.yaw = g.ps * .45; P.tilt = push ? g.ps * .14 : 0; P.step = push; P.off = push ? -Math.abs(Math.sin(g.t * 9)) * 1.5 : 0;
         P.mode = push ? "effort" : "happy"; P.mouth = push ? "clench" : "smile"; P.flush = push ? .9 : .3;
-        // Both paws on the ball: the far arm has come round in front and reaches across the body.
-        if (g.sp.arms) { g.armTo(push ? 1.45 : .4); P.arms[1 - g.k] = push ? -1.25 : .4; }
+        if (g.sp.arms) { g.armTo(push ? 1.45 : .4); P.arms[1 - g.k] = .45; }
       },
       back(L, g) {
         const S = g.S, gm = this.geom(g), ps = g.ps;
@@ -755,27 +753,30 @@
     L.fillStyle = PAPER; L.beginPath(); L.arc(x, y, r, 0, 7); L.fill();
     const pr = r * .42; L.fillStyle = INK; L.beginPath(); L.arc(x + lx * (r - pr) * .65, y + ly * (r - pr) * .65, pr, 0, 7); L.fill();
   }
-  function drawTop(L, sp, I, S, cy, t, mode, lx, ly, st) {
-    const a = sp.sh.a * S, c = sp.c;
+  // Head features sit on the left/right of the head, so turning swings them in toward the middle
+  // (x * cos(yaw)) while topAt() keeps their base on the outline. Flat ears thin out side-on.
+  function drawTop(L, sp, I, S, cy, t, mode, lx, ly, st, yaw) {
+    const a = sp.sh.a * S, c = sp.c, cyw = Math.cos(yaw || 0), flat = Math.sign(cyw || 1) * (.45 + .55 * Math.abs(cyw));
     if (sp.top === "horns") {
-      [-1, 1].forEach((sd) => { const x = sd * a * .48, y = topAt(sp, S, cy, x) + S * .06; L.save(); L.translate(x, y); L.rotate(sd * .3); L.fillStyle = CREAM; L.beginPath(); L.moveTo(-S * .11, 0); L.quadraticCurveTo(-S * .09 + sd * S * .03, -S * .28, sd * S * .09, -S * .4); L.quadraticCurveTo(S * .03, -S * .2, S * .11, 0); L.closePath(); L.fill(); L.restore(); });
+      [-1, 1].forEach((sd) => { const x = sd * a * .48 * cyw, y = topAt(sp, S, cy, x) + S * .06; L.save(); L.translate(x, y); L.rotate(sd * .3 * cyw); L.fillStyle = CREAM; L.beginPath(); L.moveTo(-S * .11, 0); L.quadraticCurveTo(-S * .09 + sd * S * .03, -S * .28, sd * S * .09, -S * .4); L.quadraticCurveTo(S * .03, -S * .2, S * .11, 0); L.closePath(); L.fill(); L.restore(); });
     } else if (sp.top === "ears") {
-      [-1, 1].forEach((sd) => { let ang = I.earA; if (st === "wait" && sd === sp.side) ang += Math.pow(Math.max(0, Math.sin(t * 2.7)), 12) * .45; const x = sd * a * .5, y = topAt(sp, S, cy, x) + S * .1; L.save(); L.translate(x, y); L.rotate(sd * ang); L.fillStyle = c.b; L.beginPath(); L.moveTo(-S * .22, S * .05); L.quadraticCurveTo(-S * .08, -S * .3, 0, -S * .42); L.quadraticCurveTo(S * .08, -S * .3, S * .22, S * .05); L.closePath(); L.fill(); L.fillStyle = c.s; L.globalAlpha = .5; L.beginPath(); L.moveTo(-S * .1, -S * .02); L.quadraticCurveTo(-S * .04, -S * .2, 0, -S * .27); L.quadraticCurveTo(S * .04, -S * .2, S * .1, -S * .02); L.closePath(); L.fill(); L.globalAlpha = 1; L.restore(); });
+      [-1, 1].forEach((sd) => { let ang = I.earA; if (st === "wait" && sd === sp.side) ang += Math.pow(Math.max(0, Math.sin(t * 2.7)), 12) * .45; const x = sd * a * .5 * cyw, y = topAt(sp, S, cy, x) + S * .1; L.save(); L.translate(x, y); L.rotate(sd * ang * cyw); L.scale(flat, 1); L.fillStyle = c.b; L.beginPath(); L.moveTo(-S * .22, S * .05); L.quadraticCurveTo(-S * .08, -S * .3, 0, -S * .42); L.quadraticCurveTo(S * .08, -S * .3, S * .22, S * .05); L.closePath(); L.fill(); L.fillStyle = c.s; L.globalAlpha = .5; L.beginPath(); L.moveTo(-S * .1, -S * .02); L.quadraticCurveTo(-S * .04, -S * .2, 0, -S * .27); L.quadraticCurveTo(S * .04, -S * .2, S * .1, -S * .02); L.closePath(); L.fill(); L.globalAlpha = 1; L.restore(); });
     } else if (sp.top === "tuft") {
       L.strokeStyle = c.b; L.lineWidth = S * .07; L.lineCap = "round"; L.beginPath();
-      [-1, 0, 1].forEach((k) => { const x = k * S * .07, y = topAt(sp, S, cy, x) + S * .04, sw = Math.sin(t * 3 + k) * S * .02; L.moveTo(x, y); L.quadraticCurveTo(x + k * S * .04 + sw, y - S * .16, x + k * S * .1 + S * .04 + sw, y - S * .26 * (1 + I.puff * .6)); });
+      [-1, 0, 1].forEach((k) => { const x = k * S * .07 * cyw, y = topAt(sp, S, cy, x) + S * .04, sw = Math.sin(t * 3 + k) * S * .02; L.moveTo(x, y); L.quadraticCurveTo(x + (k * S * .04 + sw) * cyw, y - S * .16, x + (k * S * .1 + S * .04 + sw) * cyw, y - S * .26 * (1 + I.puff * .6)); });
       L.stroke();
     } else if (sp.top === "sprout") {
-      const y = topAt(sp, S, cy, 0) + S * .04; L.save(); L.translate(0, y); L.rotate((I.earA - .25) * .9 + Math.sin(t * 2) * .08);
+      const y = topAt(sp, S, cy, 0) + S * .04; L.save(); L.translate(0, y); L.scale(Math.sign(cyw || 1) * Math.max(.3, Math.abs(cyw)), 1); L.rotate((I.earA - .25) * .9 + Math.sin(t * 2) * .08);
       L.strokeStyle = c.b; L.lineWidth = S * .07; L.lineCap = "round"; L.beginPath(); L.moveTo(0, 0); L.quadraticCurveTo(S * .02, -S * .25, S * .14, -S * .36); L.stroke();
       L.fillStyle = sp.acc; L.beginPath(); L.arc(S * .16, -S * .38, S * .08, 0, 7); L.fill(); L.restore();
     }
     if (sp.eyes === "stalks") {
       [-1, 1].forEach((sd, k) => {
-        const x = sd * a * .34, y = topAt(sp, S, cy, x) + S * .05, ang = sd * .22 + I.stalk[k], Ls = S * .5, tx = x + Math.sin(ang) * Ls, ty = y - Math.cos(ang) * Ls, wob = Math.sin(t * 3 + k) * S * .03;
+        const x = sd * a * .34 * cyw, y = topAt(sp, S, cy, x) + S * .05, ang = sd * .22 + I.stalk[k], Ls = S * .5, tx = x + Math.sin(ang) * Ls * cyw, ty = y - Math.cos(ang) * Ls, wob = Math.sin(t * 3 + k) * S * .03 * cyw;
         L.strokeStyle = c.b; L.lineWidth = S * .1; L.lineCap = "round"; L.beginPath(); L.moveTo(x, y + S * .05); L.quadraticCurveTo(x + Math.sin(ang) * Ls * .5 + wob, y - Math.cos(ang) * Ls * .5, tx, ty); L.stroke();
         L.fillStyle = c.b; L.beginPath(); L.arc(tx, ty, S * .2, 0, 7); L.fill();
-        drawEye(L, tx, ty, S * .15, "white", mode, lx, ly, t, sd);
+        // Seen from behind, the eyeballs show their backs.
+        if (cyw > -.15) drawEye(L, tx + Math.sin(yaw || 0) * S * .06, ty, S * .15, "white", mode, lx, ly, t, sd);
       });
     }
   }
@@ -1012,6 +1013,8 @@
 
     const P = hop ? hopPose(I, st, t, stT) : pose(I, st, t, stT);
     P.off += emOff;
+    // A fixed facing angle (the gallery uses it to show the turn slowly).
+    if (env.yaw !== undefined) { P.yaw = env.yaw; P.yawDirect = true; }
     // Asleep: a cushion pops in under it and it settles onto it.
     if (P.zz) { if (!I.zzSince) I.zzSince = T; } else I.zzSince = 0;
     const cozy = P.zz ? easeBack(clamp01((T - I.zzSince) / .4)) : 0;
@@ -1080,14 +1083,15 @@
     }
 
     const yaw = I.yaw, turned = Math.abs(Math.sin(yaw)) > .015 || Math.cos(yaw) < 0;
-    const tt = sp.tail && !hop ? tailTurn(sp, yaw) : null;
-    const tailNow = () => { L.save(); L.scale(tt.u, 1); drawTail(L, sp, I, S, cy, pf, t, st); L.restore(); };
+
     L.save();
     L.setTransform(new DOMMatrix([pr, 0, 0, pr, 0, 0]).multiplySelf(Bm));
-    if (!hop) { if (tt && !tt.front) tailNow(); drawLimbs(L, sp, I, S, cy, t, P, "back"); }
+    if (!hop) {
+      if (sp.tail) { L.save(); L.scale(tailScale(sp, yaw), 1); drawTail(L, sp, I, S, cy, pf, t, st); L.restore(); }
+      drawLimbs(L, sp, I, S, cy, t, P);
+    }
     L.save(); L.translate(0, cy); L.rotate(I.roll); L.translate(0, -cy);
-    if (turned) { ensureDecals(I); beginDecal(I.T, I); drawTop(I.T, sp, I, S, cy, t, mode, lx, ly, st); wrapDecal(L, I.T, I, a * S, yaw, false); }
-    else drawTop(L, sp, I, S, cy, t, mode, lx, ly, st);
+    drawTop(L, sp, I, S, cy, t, mode, lx, ly, st, yaw);
     if (sp.skin === "spiky") drawSpikes(L, sp, S, cy, 1.2 * (1 + pf * 1.5), t, P.quiver);
     else if (pf > .05 && sp.skin !== "shaggy") drawSpikes(L, sp, S, cy, pf, t, 0);
     if (sp.skin === "shaggy") drawShag(L, sp, S, cy, pf, t, P.shake, false, 0);
@@ -1098,6 +1102,7 @@
     L.restore();
     if (cozy > 0) drawBlanket(L, sp, S, cy, t, cozy);
     if (turned) {
+      ensureDecals(I);
       beginDecal(I.D, I);
       drawSkin(I.D, sp, S, cy);
       drawFace(I.D, sp, S, cy, P, mode, lx, ly, t);
@@ -1111,7 +1116,6 @@
     if (P.wipe && !hop) drawWipe(L, sp, S, cy, fg.ey, I.actT || 0);
     const M = L.getTransform(), hp = M.transformPoint(new DOMPoint(0, cy - b * S)), mp = M.transformPoint(new DOMPoint(0, fg.my));
     L.restore();
-    if (!hop) { drawLimbs(L, sp, I, S, cy, t, P, "front"); if (tt && tt.front) tailNow(); }
     L.restore();
     if (g && scene.front) { L.save(); L.translate(GX, LGY); scene.front(L, g); L.restore(); }
     // Paper grain over the whole layer, pet and props alike. It is fixed to the layer, so nothing shimmers.
