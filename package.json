@@ -11,7 +11,10 @@
     "sim": "node scripts/sim.mjs",
     "hooks:print": "node scripts/hooks.mjs print",
     "hooks:install": "node scripts/hooks.mjs install",
-    "hooks:uninstall": "node scripts/hooks.mjs uninstall"
+    "hooks:uninstall": "node scripts/hooks.mjs uninstall",
+    "hooks:print:codex": "node scripts/hooks.mjs print --agent codex",
+    "hooks:install:codex": "node scripts/hooks.mjs install --agent codex",
+    "hooks:uninstall:codex": "node scripts/hooks.mjs uninstall --agent codex"
   },
   "devDependencies": {
     "electron": "45.2.3"
