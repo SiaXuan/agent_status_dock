@@ -10,6 +10,7 @@ import { startHookServer } from "./server.js";
 import { SessionStore } from "./sessions.js";
 import { detectProject } from "./projectType.js";
 import { UsageTracker } from "./usage.js";
+import { focusSession, hostOfPort } from "./host.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const DEBUG = Boolean(process.env.AGENT_BOARD_DEBUG);
@@ -33,6 +34,7 @@ let ui = {};
 let homes = {}; // project root -> { displayId, gx, gy }: where the user last dropped that project's pet
 const assign = new Map(); // sessionId -> displayId the pet is on right now
 const alertAway = new Map(); // sessionId -> displayId it left to come to the cursor
+const hosts = new Map(); // sessionId -> { path, name } of the app the session runs in, or null if unknown
 let dragging = null; // { id, grabDx, grabDy } while a pet is being carried
 let cursorDisplay = null;
 let cursorDisplaySince = 0;
@@ -106,6 +108,15 @@ function init() {
     token: cfg.token,
     onEvent: (ev) => store.handle(ev),
     onPermission: (ev, ctl) => store.permission(ev, ctl),
+    identify: (ev, remotePort) => {
+      if (hosts.has(ev.session_id) && ev.hook_event_name !== "SessionStart") return null;
+      hosts.set(ev.session_id, null);
+      const session = { id: ev.session_id, source: ev._source, transcript: typeof ev.transcript_path === "string" ? ev.transcript_path : "" };
+      return hostOfPort(remotePort).then((h) => {
+        hosts.set(ev.session_id, h && { ...h, session });
+        if (DEBUG) console.log(`[agent-board] ${ev.session_id.slice(0, 8)} runs in ${h ? h.path + (h.tty ? " (terminal)" : "") : "(unknown app)"}`);
+      });
+    },
   });
   server.on("listening", () => console.log(`[agent-board] hook server on 127.0.0.1:${cfg.port}`));
   server.on("error", (err) => {
@@ -120,7 +131,10 @@ function init() {
   });
 
   usage = new UsageTracker();
-  usage.on("change", (summary) => send(consoleWin, "usage", summary));
+  usage.on("change", (summary) => {
+    send(consoleWin, "usage", summary);
+    broadcastState();
+  });
   usage.start(15_000);
 
   wireIpc();
@@ -178,6 +192,12 @@ function wireIpc() {
   });
   ipcMain.on("open-project", (e, cwd) => {
     if (overlayOf(e) || isConsole(e)) openProject(cwd);
+  });
+  // Bring forward the app the session runs in, where its question or dialog is waiting.
+  ipcMain.on("focus-host", (e, sessionId) => {
+    if (!(overlayOf(e) || isConsole(e)) || typeof sessionId !== "string") return;
+    const h = hosts.get(sessionId);
+    if (h) focusSession(h, h.session);
   });
   ipcMain.on("focus-pet", (e, sessionId) => {
     if (!isConsole(e) || typeof sessionId !== "string") return;
@@ -327,7 +347,11 @@ function snapshot() {
   return store.snapshot().map((s) => {
     const display = displayFor(s);
     const h = homes[s.root || s.id];
-    return { ...s, display, home: h && h.displayId === display ? { gx: h.gx, gy: h.gy } : null };
+    // How full the session's context window is (0..1), so the pet's belly can grow with it.
+    const u = usage && usage.latest && usage.latest.sessions[s.id];
+    const ctx = u ? Math.min(1, u.context / (u.window || 1_000_000)) : null;
+    const host = hosts.get(s.id);
+    return { ...s, ctx, display, host: host ? host.name : "", home: h && h.displayId === display ? { gx: h.gx, gy: h.gy } : null };
   });
 }
 
@@ -387,7 +411,8 @@ function checkAlerts() {
   for (const s of store.sessions.values()) {
     if (dragging && dragging.id === s.id) continue;
     const d = displayFor(s);
-    if (s.state === "alert" && !settings.dnd) {
+    // Approvals and questions both block the agent until you act, so both come to the cursor.
+    if ((s.state === "alert" || (s.state === "wait" && s.pending && s.pending.kind)) && !settings.dnd) {
       if (d !== cd && Date.now() - cursorDisplaySince > 400 && overlays.has(cd)) {
         if (!alertAway.has(s.id)) alertAway.set(s.id, d);
         movePet(s.id, cd, "run-in");

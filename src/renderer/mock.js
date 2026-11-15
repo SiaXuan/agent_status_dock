@@ -12,14 +12,15 @@
       const mk = (id, project, type, colorIdx, state, ago, extra) => Object.assign({
         id, source: "claude", project, root: "/mock/" + project, cwd: "/mock/" + project, type, colorIdx,
         state, stateSince: now - ago * 1000, createdAt: now - 3600_000, tool: null, message: "", task: "", reply: "",
-        turnStart: 0, pending: null, subagents: [],
+        turnStart: 0, pending: null, subagents: [], ctx: [.12, .41, .06, .88, .23, .65, .02, .5]["abcdefgh".indexOf(id)] || .3,
       }, extra || {});
       const sessions = [
-        mk("a", "web-shop", "fe", 0, "busy", 5, { task: "把购物车改成侧边抽屉，顺便修一下移动端的布局", turnStart: now - 192_000, tool: { name: "Edit", text: "src/Cart.tsx" } }),
-        mk("b", "payments-api", "be", 1, "busy", 5, { task: "排查退款接口偶发 500", turnStart: now - 610_000, tool: { name: "Bash", text: "go test ./..." }, subagents: [{ id: "x1", type: "Explore" }] }),
+        mk("a", "web-shop", "fe", 0, "busy", 5, { task: "把购物车改成侧边抽屉，顺便修一下移动端的布局", turnStart: now - 192_000, tool: { name: "Edit", kind: "write", verb: "改", label: "改 Cart.tsx", text: "src/Cart.tsx" }, step: "2/4 改购物车抽屉" }),
+        mk("b", "payments-api", "be", 1, "busy", 5, { task: "排查退款接口偶发 500", turnStart: now - 610_000, source: "codex", tool: { name: "Bash", kind: "run", verb: "跑", label: "跑 go test ./...", text: "go test ./..." }, subagents: [{ id: "x1", type: "Explore" }] }),
         mk("c", "churn-model", "da", 2, "think", 2, { turnStart: now - 40_000 }),
-        mk("d", "infra", "ops", 3, "alert", 1, { task: "升级集群节点", turnStart: now - 300_000, tool: { name: "Bash", text: "terraform apply" }, pending: { id: "p1", external: false, toolName: "Bash", summary: "terraform apply -auto-approve", danger: true, expiresAt: now + 45000 } }),
-        mk("e", "ios-app", "mo", 4, "wait", 3, { task: "登录页加 Face ID", turnStart: now - 900_000, message: "要不要顺便把注册页也改了？" }),
+        mk("d", "infra", "ops", 3, "alert", 1, { task: "升级集群节点", turnStart: now - 300_000, tool: { name: "Bash", kind: "run", verb: "跑", label: "跑 terraform apply", text: "terraform apply" }, pending: { id: "p1", external: false, toolName: "Bash", summary: "terraform apply -auto-approve", danger: true, expiresAt: now + 45000 } }),
+        mk("e", "ios-app", "mo", 4, "wait", 3, { task: "登录页加 Face ID", turnStart: now - 900_000, message: "要不要顺便把注册页也改了？", host: "Claude",
+          pending: { id: "q1", external: true, kind: "question", toolName: "AskUserQuestion", summary: "", questions: [{ q: "要不要顺便把注册页也改了？", options: ["一起改 (Recommended)", "只改登录页"] }, { q: "Face ID 失败几次后退回密码？", options: ["1 次", "3 次", "不限"] }] } }),
         mk("f", "thesis", "doc", 5, "compact", 1, { task: "润色第三章", turnStart: now - 1200_000 }),
         mk("g", "scripts", "misc", 6, "done", 0.5, { reply: "脚本写好了，生成了 3 个文件。" }),
       ];
@@ -74,6 +75,7 @@
           console.log("[mock] decide", sessionId, decision);
         },
         openProject(cwd) { console.log("[mock] open", cwd); },
+        focusHost(id) { console.log("[mock] focus host of", id); },
         focusPet(id) { console.log("[mock] focus", id); listeners.focus.forEach((cb) => cb(id)); },
         onWorld(cb) { listeners.world.push(cb); },
         onDrag(cb) { listeners.drag.push(cb); },

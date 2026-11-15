@@ -12,6 +12,10 @@
     spawn: "刚上线", idle: "待命", think: "思考中", busy: "干活中", wait: "等你回复", alert: "等你批准",
     compact: "压缩上下文", done: "完成了", sleep: "睡着了", faint: "出错了", leave: "下线",
   };
+  // While busy, say what it is doing in the agent's own terms (set by the main process per agent).
+  const doing = (s) => (s.state === "busy" && s.tool && (s.tool.label || s.tool.name)) || STATE_LABEL[s.state] || s.state;
+  const STEP_STATES = ["think", "busy", "alert", "wait", "compact"];
+  const AGENT_NAME = { claude: "Claude Code", codex: "Codex" };
   // States are shown as symbols, never as colors (colors belong to the pets themselves).
   const STATE_GLYPH = { alert: "!", wait: "?", faint: "×", busy: "", compact: "≋", think: "…", done: "✓", sleep: "z", spawn: "·", idle: "·", leave: "·" };
   const CHIP_ORDER = ["alert", "wait", "faint", "busy", "compact", "think", "done", "sleep", "idle"];
@@ -38,11 +42,11 @@
   }
   const live = () => sessions.filter((s) => s.state !== "leave").sort((a, b) => (STATE_ORDER[a.state] ?? 9) - (STATE_ORDER[b.state] ?? 9) || (a.createdAt || 0) - (b.createdAt || 0));
   const chipState = (st) => (st === "spawn" ? "idle" : st);
-  function setBadge(b, state) {
+  function setBadge(b, state, label) {
     const st = chipState(state);
     b.className = "badge " + st;
     b.textContent = STATE_GLYPH[st] ?? "·";
-    tip(b, STATE_LABEL[state] || state);
+    tip(b, label || STATE_LABEL[state] || state);
   }
 
   function el(tag, cls) {
@@ -72,7 +76,8 @@
       const b = el("i");
       setBadge(b, st);
       chip.append(b, document.createTextNode(String(list.length)));
-      chip.dataset.tip = `${STATE_LABEL[st]}：${list.map((s) => s.project).join("、")}`;
+      const who = st === "busy" ? list.map((s) => `${s.project}（${doing(s)}）`) : list.map((s) => s.project);
+      chip.dataset.tip = `${STATE_LABEL[st]}：${who.join("、")}`;
       if (st === "alert" || st === "wait") chip.addEventListener("click", (e) => { e.stopPropagation(); bridge.focusPet(list[0].id); });
       container.append(chip);
     }
@@ -239,7 +244,7 @@
       if (list.children[i] !== r.li) list.insertBefore(r.li, list.children[i] || null);
       const u = usage && usage.sessions[s.id];
       r.li.className = "row st-" + s.state;
-      setBadge(r.lamp, s.state);
+      setBadge(r.lamp, s.state, doing(s));
       r.name.textContent = s.project;
       r.task.textContent = s.task || (u && u.lastPrompt) || (u && u.title) || STATE_LABEL[s.state] || "";
       const frac = u ? Math.min(1, u.context / (u.window || 1_000_000)) : 0;
@@ -247,10 +252,11 @@
       // Neutral until the context is filling up; amber past half, red past 80%.
       r.ring.style.setProperty("--cc", frac > 0.8 ? "var(--alert)" : frac > 0.5 ? "var(--warn)" : "var(--ring)");
       r.cost.textContent = u ? fmtCost(u.cost) : "";
-      const lines = [`${s.project}${u && u.title ? " · " + u.title : ""}`, STATE_LABEL[s.state] || s.state];
+      const lines = [`${s.project}${u && u.title ? " · " + u.title : ""} · ${AGENT_NAME[s.source] || s.source}`, STATE_LABEL[s.state] || s.state];
       if (s.state === "alert" && s.pending) lines[1] += `：${s.pending.toolName} ${s.pending.summary || ""}`;
-      else if ((s.state === "busy" || s.state === "think") && s.tool) lines[1] += `：${s.tool.name} ${s.tool.text}`;
+      else if (s.state === "busy" && s.tool) lines[1] = (s.tool.verb || s.tool.name) + (s.tool.text ? "：" + s.tool.text : "");
       else if (s.state === "wait" && s.message) lines[1] += `：${s.message}`;
+      if (s.step && STEP_STATES.includes(s.state)) lines.push("步骤 " + s.step);
       const prompt = s.task || (u && u.lastPrompt);
       if (prompt) lines.push("任务：" + prompt);
       if (u) lines.push(`${modelName(u.model)} · ${fmtTokens(u.tokens)} tokens · ${fmtCost(u.cost)}`, `上下文 ${fmtTokens(u.context)} / ${fmtTokens(u.window)}（${Math.round(frac * 100)}%）`);

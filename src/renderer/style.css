@@ -86,6 +86,20 @@ body.mock { background: #6E7F94; }
 #card .st { margin-bottom: 4px; word-break: break-all; }
 #card .msg { color: #44443F; font-size: 12px; margin-bottom: 6px; max-height: 80px; overflow: hidden; }
 #card .small { font-size: 11px; }
+#card .q { font-size: 12.5px; margin: 0 0 5px; }
+#card .opts { font-size: 12px; color: #6B6A65; margin: 0 0 10px; }
+#card .go {
+  width: 100%;
+  font: inherit;
+  font-weight: 600;
+  padding: 8px 0;
+  border-radius: 10px;
+  cursor: pointer;
+  border: 1.5px solid #1E2433;
+  background: #FFFDF7;
+  color: #1E2433;
+}
+#card .go:hover { background: #F1EEE6; }
 #card .links { margin-top: 8px; display: flex; gap: 10px; }
 #card .link { border: none; background: transparent; color: #2B78AE; font: inherit; font-size: 12px; padding: 0; cursor: pointer; }
 #card .link:hover { text-decoration: underline; }

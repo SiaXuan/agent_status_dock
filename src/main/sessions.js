@@ -2,6 +2,7 @@
 // Pet states: spawn idle think busy wait alert compact done sleep faint leave
 import { EventEmitter } from "node:events";
 import crypto from "node:crypto";
+import { activityOf, choiceOf, codexCommand, nextPlan, patchFiles, planStep, summarizeTool } from "./activity.js";
 
 const MAX_TEXT = 240;
 const DANGER_BASH =
@@ -22,48 +23,28 @@ function hash(str) {
   return h >>> 0;
 }
 
-export function summarizeTool(name, input, cwd) {
-  const inp = input && typeof input === "object" ? input : {};
-  const rel = (p) => (typeof p === "string" ? (cwd && p.startsWith(cwd + "/") ? p.slice(cwd.length + 1) : p) : "");
-  switch (name) {
-    case "Bash":
-      return trim(inp.command, 400);
-    case "Edit":
-    case "Write":
-    case "Read":
-    case "MultiEdit":
-      return rel(inp.file_path);
-    case "NotebookEdit":
-      return rel(inp.notebook_path);
-    case "WebFetch":
-      return trim(inp.url);
-    case "WebSearch":
-      return trim(inp.query);
-    case "Glob":
-    case "Grep":
-      return trim(inp.pattern);
-    case "Agent":
-    case "Task":
-      return trim(inp.description || inp.subagent_type);
-    default:
-      try {
-        return trim(JSON.stringify(inp));
-      } catch {
-        return "";
-      }
-  }
-}
-
 export function isDangerous(name, input, cwd) {
   const inp = input && typeof input === "object" ? input : {};
-  if (name === "Bash") return DANGER_BASH.test(String(inp.command || ""));
-  if (name === "Edit" || name === "Write" || name === "MultiEdit") {
-    const file = String(inp.file_path || "");
-    if (/(^|\/)\.env|\.pem$|id_rsa|\.ssh\//.test(file)) return true;
-    return Boolean(cwd && file && !file.startsWith(cwd + "/"));
-  }
+  if (name === "Bash") return DANGER_BASH.test(codexCommand(inp));
+  const risky = (file) =>
+    /(^|\/)\.env|\.pem$|id_rsa|\.ssh\//.test(file) || Boolean(cwd && file && (file.startsWith("/") ? !file.startsWith(cwd + "/") : file.split("/").includes("..")));
+  if (name === "Edit" || name === "Write" || name === "MultiEdit") return risky(String(inp.file_path || ""));
+  // Codex file edits: one patch can touch several files.
+  if (name === "apply_patch") return patchFiles(inp).some((x) => risky(x.path));
   return false;
 }
+
+// Body colors of the pets, in the same order as COLORS in src/renderer/pets.js.
+const PALETTE = ["#4A9FE0", "#8E6CD6", "#F27BA8", "#E5533D", "#F59A3C", "#F2C230", "#7CC24A", "#2FB3A0", "#A9774E", "#8C97AD"];
+function toLab(hex) {
+  const lin = (v) => { v /= 255; return v > 0.04045 ? ((v + 0.055) / 1.055) ** 2.4 : v / 12.92; };
+  const [r, g, b] = [1, 3, 5].map((i) => lin(parseInt(hex.slice(i, i + 2), 16)));
+  const x = (r * 0.4124 + g * 0.3576 + b * 0.1805) / 0.95047, y = r * 0.2126 + g * 0.7152 + b * 0.0722, z = (r * 0.0193 + g * 0.1192 + b * 0.9505) / 1.08883;
+  const f = (t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+  return [116 * f(y) - 16, 500 * (f(x) - f(y)), 200 * (f(y) - f(z))];
+}
+const LABS = PALETTE.map(toLab);
+const COLOR_DIST = LABS.map((a) => LABS.map((b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])));
 
 export class SessionStore extends EventEmitter {
   constructor({ detect, waitMs = 45000, log = () => {} }) {
@@ -77,6 +58,23 @@ export class SessionStore extends EventEmitter {
     this.pendingEmit = false;
   }
 
+  // Pets must be told apart at a glance. A session keeps its project's color while no other live pet
+  // has it; otherwise it takes the free color most unlike the ones already on screen (so two sessions
+  // in the same project still look different).
+  pickColor(key) {
+    const live = [...this.sessions.values()].filter((s) => s.state !== "leave").map((s) => s.colorIdx);
+    const want = hash(key) % PALETTE.length;
+    if (!live.includes(want)) return want;
+    let best = want, bestScore = -Infinity;
+    for (let i = 0; i < PALETTE.length; i++) {
+      const uses = live.filter((u) => u === i).length;
+      const nearest = Math.min(...live.map((u) => COLOR_DIST[i][u]));
+      const score = nearest - uses * 1000;
+      if (score > bestScore) { bestScore = score; best = i; }
+    }
+    return best;
+  }
+
   ensure(event) {
     let s = this.sessions.get(event.session_id);
     if (!s) {
@@ -88,13 +86,14 @@ export class SessionStore extends EventEmitter {
         root: info.root,
         project: info.name,
         type: info.type,
-        colorIdx: hash(info.root || event.session_id) % 8,
+        colorIdx: this.pickColor(info.root || event.session_id),
         // Sessions we first hear about mid-flight appear quietly; SessionStart switches to "spawn".
         state: "idle",
         stateSince: Date.now(),
         createdAt: Date.now(),
         lastEventAt: Date.now(),
         tool: null,
+        plan: null,
         message: "",
         task: "",
         reply: "",
@@ -129,14 +128,26 @@ export class SessionStore extends EventEmitter {
         s.message = trim(ev.prompt);
         s.task = trim(ev.prompt, 400);
         s.reply = "";
+        s.tool = null;
+        s.plan = null;
         s.turnStart = Date.now();
         this.setState(s, "think");
         break;
       case "PreToolUse":
         // A new tool call means any dialog the user answered in the terminal is over.
         if (s.pending?.external) s.pending = null;
-        s.tool = { name: String(ev.tool_name || ""), text: summarizeTool(ev.tool_name, ev.tool_input, s.cwd) };
-        if (!s.pending) this.setState(s, "busy");
+        s.tool = activityOf(s.source, ev.tool_name, ev.tool_input, s.cwd);
+        {
+          const plan = nextPlan(s.plan, ev.tool_name, ev.tool_input);
+          if (plan !== undefined) s.plan = plan;
+        }
+        this.log(`  → ${s.tool.label}${planStep(s.plan) ? " | " + planStep(s.plan) : ""}`);
+        // A question or plan for the user is waiting on you, not working. The pet shows what is being asked.
+        if (!s.pending) {
+          const choice = choiceOf(s.source, ev.tool_name, ev.tool_input);
+          if (choice) this.ask(s, choice, ev.tool_name);
+          this.setState(s, s.tool.kind === "ask" ? "wait" : "busy");
+        }
         break;
       case "PostToolUse":
       case "PostToolUseFailure":
@@ -145,6 +156,8 @@ export class SessionStore extends EventEmitter {
         break;
       case "Notification": {
         const type = ev.notification_type;
+        // While a question or plan card is up, that card is what the user has to deal with.
+        if (s.pending && s.pending.kind) break;
         if (ev.message) s.message = trim(ev.message);
         if (type === "permission_prompt") {
           if (!s.pending) {
@@ -169,7 +182,15 @@ export class SessionStore extends EventEmitter {
           s.reply = trim(ev.last_assistant_message, 400);
         }
         s.turnStart = 0;
+        s.plan = null;
         this.setState(s, "done");
+        break;
+      case "Interrupt":
+        // Codex: the user stopped the turn. Nothing is running and nothing is being asked.
+        s.pending = null;
+        s.turnStart = 0;
+        s.plan = null;
+        this.setState(s, "idle");
         break;
       case "StopFailure":
         s.pending = null;
@@ -205,14 +226,30 @@ export class SessionStore extends EventEmitter {
     this.changed();
   }
 
+  // A question or plan the user answers in the agent's own window. Not held: the pet points there.
+  ask(s, choice, toolName) {
+    s.pending = { id: crypto.randomUUID(), external: true, toolName, summary: "", danger: false, ...choice };
+    if (choice.questions.length) s.message = choice.questions[0].q;
+  }
+
   // Hold a PermissionRequest open until the user decides on the pet or we hand it back.
   permission(ev, ctl) {
     const s = this.ensure(ev);
+    const choice = choiceOf(s.source, ev.tool_name, ev.tool_input);
+    if (choice) {
+      // Answer nothing so the agent shows its own question card right away.
+      ctl.respond(null);
+      this.log(`[hook] PermissionRequest ${s.project} ${ev.tool_name}: passed through, the user answers in the app`);
+      this.ask(s, choice, String(ev.tool_name || ""));
+      this.setState(s, "wait");
+      this.changed();
+      return;
+    }
     const pending = {
       id: crypto.randomUUID(),
       external: false,
       toolName: String(ev.tool_name || ""),
-      summary: summarizeTool(ev.tool_name, ev.tool_input, s.cwd),
+      summary: summarizeTool(ev.tool_name, ev.tool_input, s.cwd, s.source),
       danger: isDangerous(ev.tool_name, ev.tool_input, s.cwd),
       mcpServer: typeof ev.mcp_server === "string" ? ev.mcp_server : "",
       expiresAt: Date.now() + this.waitMs,
@@ -313,6 +350,7 @@ export class SessionStore extends EventEmitter {
         state: s.state,
         stateSince: s.stateSince,
         tool: s.tool,
+        step: planStep(s.plan),
         message: s.message,
         task: s.task,
         reply: s.reply,

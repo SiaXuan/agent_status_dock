@@ -15,7 +15,11 @@
     spawn: "刚上线", idle: "待命", think: "思考中", busy: "干活中", wait: "等你回复", alert: "等你批准",
     compact: "压缩上下文", done: "完成了", sleep: "睡着了", faint: "出错了", leave: "下线",
   };
-  const ASK = { Bash: "想运行命令", Edit: "想修改文件", MultiEdit: "想修改文件", Write: "想写入文件", Read: "想读取文件", WebFetch: "想访问网页", WebSearch: "想搜索", NotebookEdit: "想修改 notebook" };
+  // While busy, say what it is doing in the agent's own terms (set by the main process per agent).
+  const doing = (s) => (s.state === "busy" && s.tool && (s.tool.label || s.tool.name)) || STATE_LABEL[s.state] || s.state;
+  const ASK = { apply_patch: "想修改文件", Bash: "想运行命令", Edit: "想修改文件", MultiEdit: "想修改文件", Write: "想写入文件", Read: "想读取文件", WebFetch: "想访问网页", WebSearch: "想搜索", NotebookEdit: "想修改 notebook" };
+  const STEP_STATES = ["think", "busy", "alert", "wait", "compact"];
+  const blocking = (s) => s.state === "alert" || (s.state === "wait" && !!(s.pending && s.pending.kind));
   const HOLD_MS = 700;
   const WANDER_SPEED = 70;
   const TRAVEL_SPEED = 160;
@@ -284,8 +288,8 @@
     const nest = nestSpot();
     const sleepers = all.filter((p) => !p.gone && !p.home && isSleepy(p.s) && world.primary).sort((a, b) => a.order - b.order);
 
-    // Only the earliest pet waiting for approval comes to the cursor; the rest queue beside it.
-    const alerts = all.filter((p) => !p.gone && !p.held && p.s.state === "alert").sort((a, b) => a.s.stateSince - b.s.stateSince);
+    // Approvals and questions block the agent until you act. The earliest comes to the cursor; the rest queue beside it.
+    const alerts = all.filter((p) => !p.gone && !p.held && blocking(p.s)).sort((a, b) => a.s.stateSince - b.s.stateSince);
     const cursorHere = cursor.x >= 0 && cursor.x <= W && cursor.y >= 0 && cursor.y <= H;
     if (!alerts.length || settings.dnd || !cursorHere) alertAnchor = null;
     else if (!alertAnchor || Math.hypot(cursor.x - alertAnchor.cx, cursor.y - alertAnchor.cy) > 260) {
@@ -357,7 +361,7 @@
         else if (T - p.landT < 0.35) st = "land";
       }
       const stT = st === "land" ? T - p.landT : age;
-      const env = { st, bubble: s.state, stT, sid: s.state + ":" + s.stateSince, cursor, pr, parts, tool: s.tool && s.tool.name };
+      const env = { st, bubble: s.state, stT, sid: s.state + ":" + s.stateSince, cursor, pr, parts, tool: s.tool && (s.tool.kind || s.tool.name), ctx: s.ctx };
 
       // Subagent hoppers bounce beside their parent and merge back into it when they finish.
       const hideSubs = (s.state === "spawn" && age < 2.2) || s.state === "leave";
@@ -433,7 +437,7 @@
     b.textContent = s.project;
     const meta = document.createElement("span");
     meta.className = "muted";
-    meta.textContent = " · " + STATE_LABEL[s.state];
+    meta.textContent = " · " + doing(s);
     line1.append(b, meta);
     tip.append(line1);
     tip.style.left = p.hit.x + "px";
@@ -551,7 +555,23 @@
     hd.append(dot, el("b", null, s.project), el("span", "muted", "· " + Pets.TYPE_LABEL[p.sp.key] + " · " + Pets.SPECIES_NAME[p.sp.key]), close);
     card.append(hd);
 
-    if (pending && !pending.external) {
+    // Where the next step happens in the agent's own window, the only control is a way to get there.
+    const goTo = (verb) => {
+      if (!s.host || !bridge.focusHost) return;
+      const go = el("button", "go", `去 ${s.host} ${verb}`);
+      go.addEventListener("click", () => { bridge.focusHost(s.id); closeCard(); });
+      card.append(go);
+    };
+    if (pending && pending.kind) {
+      card.append(el("div", "ask", pending.kind === "plan" ? "等你确认计划" : "在问你"));
+      if (pending.plan) card.append(el("pre", "cmd", pending.plan));
+      for (const q of pending.questions || []) {
+        card.append(el("div", "q", q.q));
+        // Plain text, not chips: the options are picked in the agent's window, not here.
+        if (q.options.length) card.append(el("div", "opts", q.options.join(" / ")));
+      }
+      goTo(pending.kind === "plan" ? "确认" : "回答");
+    } else if (pending && !pending.external) {
       const label = ASK[pending.toolName] || "想调用 " + pending.toolName;
       card.append(el("div", "ask", label));
       card.append(el("pre", "cmd" + (pending.danger ? " danger" : ""), pending.summary || "（没有参数）"));
@@ -567,10 +587,12 @@
     } else if (pending && pending.external) {
       card.append(el("div", "ask", "它在原窗口等你批准"));
       if (pending.summary) card.append(el("pre", "cmd", pending.summary));
+      goTo("批准");
     } else {
       let text = STATE_LABEL[s.state] || s.state;
-      if (s.tool && (s.state === "busy" || s.state === "think")) text += "：" + s.tool.name + " " + s.tool.text;
+      if (s.state === "busy" && s.tool) text = (s.tool.verb || s.tool.name) + (s.tool.text ? "：" + s.tool.text : "");
       card.append(el("div", "st", text));
+      if (s.step && STEP_STATES.includes(s.state)) card.append(el("div", "msg", "步骤 " + s.step));
       if (s.task) card.append(el("div", "msg", "任务：" + s.task));
     }
     if (s.subagents && s.subagents.length) {

@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld("board", {
   onState: on("state"),
   onSettings: on("settings"),
   openProject: (cwd) => ipcRenderer.send("open-project", cwd),
+  focusHost: (sessionId) => ipcRenderer.send("focus-host", sessionId),
   ready: () => ipcRenderer.send("renderer-ready"),
   // overlay
   onWorld: on("world"),

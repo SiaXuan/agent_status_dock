@@ -20,7 +20,7 @@ function permissionOutput(decision) {
   return { hookSpecificOutput: { hookEventName: "PermissionRequest", decision: body } };
 }
 
-export function startHookServer({ port, token, onEvent, onPermission }) {
+export function startHookServer({ port, token, onEvent, onPermission, identify }) {
   const server = http.createServer((req, res) => {
     // Reject anything not addressed to loopback (blocks DNS-rebinding style requests from web pages).
     const host = String(req.headers.host || "").replace(/:\d+$/, "");
@@ -58,7 +58,13 @@ export function startHookServer({ port, token, onEvent, onPermission }) {
         return;
       }
       event._source = match[1];
+      // Look up the calling app while this request is still open (Codex's curl exits right after).
+      const lookup = identify ? identify(event, req.socket.remotePort) : null;
+      if (lookup) Promise.race([lookup, new Promise((r) => setTimeout(r, 500))]).catch(() => {}).then(() => dispatch(event));
+      else dispatch(event);
+    });
 
+    function dispatch(event) {
       if (event.hook_event_name === "PermissionRequest") {
         let settled = false;
         const ctl = {
@@ -98,7 +104,7 @@ export function startHookServer({ port, token, onEvent, onPermission }) {
         console.error("[agent-board] event handler failed:", err);
       }
       res.writeHead(200).end();
-    });
+    }
   });
   server.listen(port, "127.0.0.1");
   return server;
