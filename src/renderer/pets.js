@@ -23,7 +23,7 @@
     doc: { sh: { n: 2.3, a: .95, b: 1 }, S: 31, eyes: "one", top: "sprout", skin: "plain", arms: { len: .36, w: .15 }, legs: true, tail: "long", mouth: "smile", blush: true, acc: "#F2B134" },
     misc: { sh: { n: 2.2, a: .85, b: 1.02 }, S: 31, eyes: "dots2", top: "ears", skin: "spots", arms: { len: .36, w: .15 }, legs: true, tail: "short", mouth: "buck", blush: true, acc: "#E4572E" },
   };
-  const TYPE_LABEL = { fe: "前端", be: "后端", da: "数据 / ML", ops: "基础设施", mo: "移动端", doc: "文档 / 写作", misc: "其他" };
+  const TYPE_LABEL = { fe: "前端", be: "后端", da: "数据 / ML", ops: "基础设施", mo: "客户端", doc: "文档 / 写作", misc: "其他" };
   const SPECIES_NAME = { fe: "长臂高个", be: "方块大嘴", da: "刺球", ops: "长毛怪", mo: "眼柄怪", doc: "独眼", misc: "斑点豆" };
   const K = 72;
 

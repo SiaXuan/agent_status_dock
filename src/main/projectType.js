@@ -1,5 +1,5 @@
 // Guess what kind of project a session works in, which decides the pet's species.
-// Keys: fe (frontend), be (backend), da (data / ML), ops (infra), mo (mobile), doc (writing), misc.
+// Keys: fe (frontend), be (backend), da (data / ML), ops (infra), mo (client app: mobile or desktop), doc (writing), misc.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -9,7 +9,11 @@ export const PROJECT_TYPES = ["fe", "be", "da", "ops", "mo", "doc", "misc"];
 const ROOT_MARKERS = [".git", "package.json", "pyproject.toml", "go.mod", "Cargo.toml", ".agent-board.json"];
 const FE_DEPS = ["react", "vue", "svelte", "next", "nuxt", "@angular/core", "vite", "astro", "solid-js", "preact"];
 const BE_DEPS = ["express", "fastify", "koa", "@nestjs/core", "hono", "@hapi/hapi", "prisma"];
-const MOBILE_DEPS = ["react-native", "expo", "@capacitor/core", "@ionic/react"];
+// Client apps, mobile or desktop. Electron and Tauri apps are web stacks too, so they're checked before FE_DEPS.
+const APP_DEPS = [
+  "react-native", "expo", "@capacitor/core", "@ionic/react",
+  "electron", "@tauri-apps/api", "@tauri-apps/cli", "nw", "@neutralinojs/lib", "@wailsio/runtime",
+];
 const DATA_RE = /\b(torch|tensorflow|pandas|numpy|scikit-learn|sklearn|jax|transformers|polars|xgboost|lightgbm)\b/i;
 const PY_BE_RE = /\b(fastapi|django|flask|starlette|sqlalchemy)\b/i;
 
@@ -61,9 +65,10 @@ function classify(root) {
   const deps = pkg ? { ...pkg.dependencies, ...pkg.devDependencies } : {};
   const hasDep = (list) => list.some((d) => d in deps);
 
-  // Mobile first: React Native / Expo projects also look like frontend projects.
+  // Client apps first: React Native, Expo, Electron and Tauri projects also look like frontend projects.
   if (
-    hasDep(MOBILE_DEPS) ||
+    hasDep(APP_DEPS) ||
+    has("src-tauri") ||
     entries.some((n) => n.endsWith(".xcodeproj") || n.endsWith(".xcworkspace")) ||
     has("Package.swift") ||
     has("pubspec.yaml") ||
