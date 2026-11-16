@@ -13,8 +13,12 @@
 
 ```bash
 pnpm install
-pnpm start
+pnpm dist
 ```
+
+打好的 app 在 `dist/mac-arm64/Agent Status Dock.app`，拖进"应用程序"文件夹再打开。第一次启动会把自己加进登录项，开机自动运行；不需要的话在菜单里关掉"开机自动启动"。
+
+不打包也能直接跑：`pnpm start`。
 
 启动后菜单栏会出现一个小怪兽图标，左键开关控制台，右键是菜单。
 
@@ -114,7 +118,7 @@ pnpm sim
 
 ## 开发
 
-`pnpm dev` 启动时会打印收到的每个 hook 事件。
+`pnpm dev` 启动时会打印收到的每个 hook 事件。`pnpm icon` 重新生成应用图标（`build/icon.icns`）。
 
 不开 Electron 也能看页面，会自动用模拟数据：
 
