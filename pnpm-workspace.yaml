@@ -1,0 +1,3 @@
+allowBuilds:
+  # Pulled in by electron-builder for Windows installers; not needed to build the macOS app.
+  electron-winstaller: false

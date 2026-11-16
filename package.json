@@ -14,9 +14,34 @@
     "hooks:uninstall": "node scripts/hooks.mjs uninstall",
     "hooks:print:codex": "node scripts/hooks.mjs print --agent codex",
     "hooks:install:codex": "node scripts/hooks.mjs install --agent codex",
-    "hooks:uninstall:codex": "node scripts/hooks.mjs uninstall --agent codex"
+    "hooks:uninstall:codex": "node scripts/hooks.mjs uninstall --agent codex",
+    "icon": "electron scripts/make-icon.mjs",
+    "dist": "electron-builder --mac dir"
   },
   "devDependencies": {
-    "electron": "45.2.3"
+    "electron": "45.2.3",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.agentstatusdock.app",
+    "productName": "Agent Status Dock",
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "mac": {
+      "target": "dir",
+      "icon": "build/icon.icns",
+      "category": "public.app-category.developer-tools",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "extendInfo": {
+        "LSUIElement": true
+      }
+    }
   }
 }
