@@ -42,6 +42,7 @@ let consoleDragOrigin = null;
 let saveTimer = null;
 let trayTimer = null;
 const settings = { dnd: false, hidden: false, consoleMode: "full" };
+let openAtLogin = false;
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
@@ -89,6 +90,14 @@ function init() {
   const cfg = loadConfig();
   ui = loadUiState();
   delete ui.consoleVisible;
+  // The packaged app starts at login unless you turn that off in the menu; it only sets this once.
+  if (app.isPackaged) {
+    if (!ui.loginItemSet) {
+      app.setLoginItemSettings({ openAtLogin: true });
+      saveUi({ loginItemSet: true });
+    }
+    openAtLogin = app.getLoginItemSettings().openAtLogin;
+  }
   homes = ui.homes && typeof ui.homes === "object" ? ui.homes : {};
   // The console never starts fully hidden, so it can't get lost; at most it comes back as the pill.
   settings.consoleMode = ui.consoleMode === "full" ? "full" : ui.consoleMode === "mini" || ui.consoleMode === "hidden" ? "mini" : "full";
@@ -605,6 +614,7 @@ function createTray() {
   // Left click toggles the console; the menu lives on right click.
   tray.on("click", () => setConsoleMode(settings.consoleMode === "full" ? "mini" : "full"));
   tray.on("right-click", () => {
+    if (app.isPackaged) openAtLogin = app.getLoginItemSettings().openAtLogin;
     refreshTray();
     tray.popUpContextMenu(trayMenu);
   });
@@ -665,6 +675,18 @@ function refreshTray() {
     },
     { label: "桌宠回到默认位置", click: resetHomes },
     { type: "separator" },
+    // Only the packaged app can be a login item; under `pnpm start` it would register Electron itself.
+    ...(app.isPackaged
+      ? [{
+          label: "开机自动启动",
+          type: "checkbox",
+          checked: openAtLogin,
+          click: (item) => {
+            app.setLoginItemSettings({ openAtLogin: item.checked });
+            openAtLogin = app.getLoginItemSettings().openAtLogin;
+          },
+        }]
+      : []),
     { label: `Hook 地址 127.0.0.1:${cfg.port}`, enabled: false },
     { label: "打开配置文件夹", click: () => shell.openPath(CONFIG_DIR) },
     { label: "退出", click: () => app.quit() },
