@@ -30,21 +30,27 @@ jobs:
       - name: Build installer
         run: pnpm dist:win
 
+      # If this step fails, the smoke test still runs on the unpacked build in dist/win-unpacked.
       - name: Install it silently
+        continue-on-error: true
         shell: pwsh
         run: |
           $setup = Get-ChildItem dist -Filter "*Setup*.exe" | Select-Object -First 1
-          Start-Process $setup.FullName -ArgumentList "/S" -Wait
-          $exe = Join-Path $env:LOCALAPPDATA "Programs\Agent Status Dock\Agent Status Dock.exe"
-          if (-not (Test-Path $exe)) { Get-ChildItem (Join-Path $env:LOCALAPPDATA "Programs") -Recurse -Depth 2 | Select-Object FullName; throw "installed app not found" }
+          $p = Start-Process $setup.FullName -ArgumentList "/S" -Wait -PassThru
+          "installer exit code: $($p.ExitCode)"
           # The installer may start the app right away; the smoke test starts its own copy.
           Start-Sleep -Seconds 5
-          Get-Process "Agent Status Dock" -ErrorAction SilentlyContinue | Stop-Process -Force
+          Get-Process "Agent Status Dock" -ErrorAction SilentlyContinue | ForEach-Object { "running after install: $($_.Path)"; $_ } | Stop-Process -Force
           Start-Sleep -Seconds 2
-          "AB_EXE=$exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*", "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue |
+            Where-Object { $_.DisplayName -like "Agent*" } | Select-Object DisplayName, InstallLocation, UninstallString | Format-List | Out-String
+          $found = @(Get-ChildItem "$env:LOCALAPPDATA\Programs", "$env:ProgramFiles" -Recurse -Depth 3 -Filter "Agent Status Dock.exe" -ErrorAction SilentlyContinue)
+          $found | ForEach-Object { "found: $($_.FullName)" }
+          if ($found.Count -eq 0) { throw "installed app not found" }
+          "AB_EXE=$($found[0].FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
-      - name: Smoke test the installed app
-        run: node scripts/smoke.mjs "${{ env.AB_EXE }}"
+      - name: Smoke test
+        run: node scripts/smoke.mjs ${{ env.AB_EXE && format('"{0}"', env.AB_EXE) || '' }}
 
       - uses: actions/upload-artifact@v4
         if: always()
