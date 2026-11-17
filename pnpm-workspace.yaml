@@ -1,3 +1,5 @@
 allowBuilds:
-  # Pulled in by electron-builder for Windows installers; not needed to build the macOS app.
+  # Downloads the Electron binary that `pnpm start` runs.
+  electron: true
+  # Pulled in by electron-builder for Windows installers; not needed to build them here.
   electron-winstaller: false

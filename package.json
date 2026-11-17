@@ -7,7 +7,7 @@
   "main": "src/main/main.js",
   "scripts": {
     "start": "electron .",
-    "dev": "AGENT_BOARD_DEBUG=1 electron .",
+    "dev": "electron . --agent-board-debug",
     "sim": "node scripts/sim.mjs",
     "hooks:print": "node scripts/hooks.mjs print",
     "hooks:install": "node scripts/hooks.mjs install",
@@ -16,7 +16,9 @@
     "hooks:install:codex": "node scripts/hooks.mjs install --agent codex",
     "hooks:uninstall:codex": "node scripts/hooks.mjs uninstall --agent codex",
     "icon": "electron scripts/make-icon.mjs",
-    "dist": "electron-builder --mac"
+    "dist": "electron-builder --mac",
+    "dist:win": "electron-builder --win",
+    "test": "node --test test/*.test.mjs"
   },
   "devDependencies": {
     "electron": "45.2.3",
@@ -42,6 +44,22 @@
       "extendInfo": {
         "LSUIElement": true
       }
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "${productName}-Setup-${version}.${ext}"
     }
   }
 }

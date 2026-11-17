@@ -1,4 +1,4 @@
-// Renders build/icon.png and build/icon.icns from scripts/icon.html with the app's own pet renderer.
+// Renders build/icon.png, build/icon.icns and build/icon.ico from scripts/icon.html with the app's own pet renderer.
 //   pnpm icon [kind] [color] [mood] [at]     e.g. pnpm icon fe 0 happy 2.4
 import { app, BrowserWindow } from "electron";
 import { execFileSync } from "node:child_process";
@@ -33,7 +33,31 @@ app.whenReady().then(async () => {
     }
   }
   execFileSync("iconutil", ["-c", "icns", set, "-o", path.join(out, "icon.icns")]);
+
+  // Windows .ico: PNG-compressed entries (supported since Vista), 16 to 256 px.
+  const sizes = [16, 24, 32, 48, 64, 128, 256];
+  const pngs = sizes.map((px) => {
+    const file = path.join(set, `ico_${px}.png`);
+    execFileSync("sips", ["-z", String(px), String(px), png, "--out", file], { stdio: "ignore" });
+    return fs.readFileSync(file);
+  });
+  const header = Buffer.alloc(6 + 16 * sizes.length);
+  header.writeUInt16LE(0, 0); // reserved
+  header.writeUInt16LE(1, 2); // type: icon
+  header.writeUInt16LE(sizes.length, 4);
+  let offset = header.length;
+  sizes.forEach((px, i) => {
+    const e = 6 + 16 * i;
+    header.writeUInt8(px >= 256 ? 0 : px, e); // 0 means 256
+    header.writeUInt8(px >= 256 ? 0 : px, e + 1);
+    header.writeUInt16LE(1, e + 4); // planes
+    header.writeUInt16LE(32, e + 6); // bits per pixel
+    header.writeUInt32LE(pngs[i].length, e + 8);
+    header.writeUInt32LE(offset, e + 12);
+    offset += pngs[i].length;
+  });
+  fs.writeFileSync(path.join(out, "icon.ico"), Buffer.concat([header, ...pngs]));
   fs.rmSync(set, { recursive: true, force: true });
-  console.log(`Wrote ${path.relative(process.cwd(), png)} and build/icon.icns (${kind}, color ${color}, ${mood}, t=${at}s)`);
+  console.log(`Wrote ${path.relative(process.cwd(), png)}, build/icon.icns and build/icon.ico (${kind}, color ${color}, ${mood}, t=${at}s)`);
   app.quit();
 });
