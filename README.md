@@ -7,21 +7,21 @@
 - 会话问你问题或等你确认计划时，桌宠也会过来，点"去 … 回答"跳到那个对话。
 - 控制台显示每个会话的状态、上下文占用和花费。
 
-目前只支持 macOS。
+支持 macOS（Apple 芯片）和 Windows 10 / 11（x64）。
 
 ## 安装
 
-打开 `Agent Status Dock-<版本>-arm64.dmg`，把 app 拖进"应用程序"文件夹。只支持 Apple 芯片的 Mac。
+**macOS**：打开 `Agent Status Dock-<版本>-arm64.dmg`，把 app 拖进"应用程序"文件夹。app 没有经过 Apple 公证，第一次打开会被系统拦下：到"系统设置 → 隐私与安全性"，在页面下方点"仍要打开"。
 
-app 没有经过 Apple 公证，第一次打开会被系统拦下：到"系统设置 → 隐私与安全性"，在页面下方点"仍要打开"。
+**Windows**：运行 `Agent Status Dock-Setup-<版本>.exe`，装完自动打开。安装包没有签名，SmartScreen 会提示"Windows 已保护你的电脑"，点"更多信息"再点"仍要运行"。
 
-第一次启动会把自己加进登录项，开机自动运行，不需要的话在菜单里关掉"开机自动启动"。菜单栏会出现一个小怪兽图标，左键开关控制台，右键是菜单。
+第一次启动会把自己加进开机启动，不需要的话在菜单里关掉"开机自动启动"。小怪兽图标在 macOS 的菜单栏、Windows 任务栏右下角的托盘里，左键开关控制台，右键是菜单。
 
 ## 接入 Claude Code 和 Codex
 
 在菜单里勾上"接入 Claude Code"或"接入 Codex"，取消勾选就是断开。
 
-- Claude Code 的设置写在 `~/.claude/settings.json`，Codex 的写在 `~/.codex/hooks.json`。只改 Agent Board 自己加的条目，改之前会在旁边备份原文件。
+- Claude Code 的设置写在 `~/.claude/settings.json`，Codex 的写在 `~/.codex/hooks.json`（Windows 上 `~` 是用户目录）。只改 Agent Board 自己加的条目，改之前会在旁边备份原文件。
 - Codex 接入后要在 Codex 里输入 `/hooks`，信任 Agent Board 这几条才会生效。
 - 桌宠没开时 hook 自动跳过，不影响 agent 正常使用。
 - Codex 会话暂时没有花费和上下文数据。
@@ -104,9 +104,13 @@ pnpm sim
 pnpm install
 pnpm start      # 从源码运行
 pnpm dev        # 同上，并打印收到的每个 hook 事件
-pnpm dist       # 打包，生成 dist/Agent Status Dock-<版本>-arm64.dmg
-pnpm icon       # 重新生成应用图标 build/icon.icns
+pnpm test       # 单元测试
+pnpm dist       # 打 macOS 包：dist/Agent Status Dock-<版本>-arm64.dmg
+pnpm dist:win   # 打 Windows 安装包：dist/Agent Status Dock-Setup-<版本>.exe（在 Windows 上跑）
+pnpm icon       # 重新生成应用图标 build/icon.icns 和 build/icon.ico
 ```
+
+`node scripts/smoke.mjs` 启动打包好的 app，发一轮模拟事件，截图和日志存到 `smoke/`。推到 main 时（只改文档除外），GitHub Actions 会在 Windows 上打包、安装并跑这个测试，安装包、截图和日志在这次运行的 windows 附件里。也可以在 Actions 页面手动运行。
 
 不开 Electron 也能看页面，会自动用模拟数据：
 

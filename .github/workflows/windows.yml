@@ -4,7 +4,8 @@ name: Windows
 
 on:
   push:
-    branches: [feat/windows]
+    branches: [main, feat/windows]
+    paths-ignore: ["**.md"]
   workflow_dispatch:
 
 jobs:
