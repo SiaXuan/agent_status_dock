@@ -2,7 +2,7 @@
 // Pet states: spawn idle think busy wait alert compact done sleep faint leave
 import { EventEmitter } from "node:events";
 import crypto from "node:crypto";
-import { activityOf, choiceOf, codexCommand, nextPlan, patchFiles, planStep, summarizeTool } from "./activity.js";
+import { activityOf, choiceOf, codexCommand, insidePath, isAbsolutePath, nextPlan, patchFiles, planStep, summarizeTool } from "./activity.js";
 
 const MAX_TEXT = 240;
 const DANGER_BASH =
@@ -26,8 +26,10 @@ function hash(str) {
 export function isDangerous(name, input, cwd) {
   const inp = input && typeof input === "object" ? input : {};
   if (name === "Bash") return DANGER_BASH.test(codexCommand(inp));
+  // Secrets, or a file outside the project (absolute elsewhere, or climbing out with "..").
   const risky = (file) =>
-    /(^|\/)\.env|\.pem$|id_rsa|\.ssh\//.test(file) || Boolean(cwd && file && (file.startsWith("/") ? !file.startsWith(cwd + "/") : file.split("/").includes("..")));
+    /(^|[\\/])\.env|\.pem$|id_rsa|\.ssh[\\/]/.test(file) ||
+    Boolean(cwd && file && (isAbsolutePath(file) ? insidePath(cwd, file) === null : file.split(/[\\/]/).includes("..")));
   if (name === "Edit" || name === "Write" || name === "MultiEdit") return risky(String(inp.file_path || ""));
   // Codex file edits: one patch can touch several files.
   if (name === "apply_patch") return patchFiles(inp).some((x) => risky(x.path));

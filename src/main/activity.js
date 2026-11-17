@@ -1,15 +1,31 @@
 // What a session is doing right now, described in each agent's own terms: its own tool names and the
 // categories it shows in its own UI, worded in Chinese. Every agent has its own table; nothing is merged
 // across agents. `kind` (read / write / run) picks the pet's busy scene.
-import path from "node:path";
-
 const obj = (v) => (v && typeof v === "object" ? v : {});
 function clip(text, max) {
   if (typeof text !== "string") return "";
   const one = text.replace(/\s+/g, " ").trim();
   return one.length > max ? one.slice(0, max - 1) + "…" : one;
 }
-const base = (p) => (typeof p === "string" && p ? path.basename(p) : "");
+
+// Paths come from macOS / Linux ("/a/b") or Windows ("C:\a\b", sometimes "C:/a/b"). They are compared
+// the same way wherever this runs, so labels and danger checks don't depend on the platform.
+const slashes = (p) => p.replace(/\\/g, "/");
+const isWinPath = (p) => /^[a-z]:[\\/]/i.test(p) || p.startsWith("\\\\");
+export const isAbsolutePath = (p) => typeof p === "string" && (p.startsWith("/") || isWinPath(p));
+export function baseName(p) {
+  return typeof p === "string" && p ? slashes(p).replace(/\/+$/, "").split("/").pop() : "";
+}
+// p relative to cwd (with forward slashes) when it lies inside cwd, otherwise null.
+export function insidePath(cwd, p) {
+  if (typeof cwd !== "string" || !cwd || typeof p !== "string" || !p) return null;
+  const win = isWinPath(cwd);
+  const dir = slashes(cwd).replace(/\/+$/, "");
+  const file = slashes(p);
+  const inside = win ? file.toLowerCase().startsWith(dir.toLowerCase() + "/") : file.startsWith(dir + "/");
+  return inside ? file.slice(dir.length + 1) : null;
+}
+const base = baseName;
 function host(u) {
   try {
     return new URL(u).host.replace(/^www\./, "");
@@ -23,7 +39,7 @@ const command = (c) => clip(String(c || "").replace(/^\s*cd\s+\S+\s*&&\s*/, ""),
 // Full one-line detail for tooltips and the pet card.
 export function summarizeTool(name, input, cwd, source = "claude") {
   const inp = obj(input);
-  const rel = (p) => (typeof p === "string" ? (cwd && p.startsWith(cwd + "/") ? p.slice(cwd.length + 1) : p) : "");
+  const rel = (p) => (typeof p === "string" ? (insidePath(cwd, p) ?? p) : "");
   if (source === "codex" && name === "Bash") return clip(codexCommand(inp), 400);
   if (source === "codex" && name === "apply_patch") return clip(patchFiles(inp).map((x) => rel(x.path)).join(", "), 400);
   switch (name) {
