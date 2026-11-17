@@ -14,7 +14,7 @@ import { UsageTracker } from "./usage.js";
 import { focusSession, hostOfPort } from "./host.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const DEBUG = Boolean(process.env.AGENT_BOARD_DEBUG);
+const DEBUG = Boolean(process.env.AGENT_BOARD_DEBUG) || process.argv.includes("--agent-board-debug");
 const UI_STATE_PATH = path.join(CONFIG_DIR, "ui-state.json");
 const MINI_H = 32;
 const STATE_LABEL = {
@@ -44,6 +44,7 @@ let saveTimer = null;
 let trayTimer = null;
 const settings = { dnd: false, hidden: false, consoleMode: "full" };
 let openAtLogin = false;
+let trayError = ""; // shown on the tray when the hook server can't start
 const hookState = { claude: false, codex: false }; // whether each agent's global settings carry our hooks
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -119,20 +120,23 @@ function init() {
     token: cfg.token,
     onEvent: (ev) => store.handle(ev),
     onPermission: (ev, ctl) => store.permission(ev, ctl),
+    // Windows looks processes up through PowerShell, which takes a second or two to start.
+    identifyWaitMs: process.platform === "win32" ? 3000 : 500,
     identify: (ev, remotePort) => {
       if (hosts.has(ev.session_id) && ev.hook_event_name !== "SessionStart") return null;
       hosts.set(ev.session_id, null);
       const session = { id: ev.session_id, source: ev._source, transcript: typeof ev.transcript_path === "string" ? ev.transcript_path : "" };
-      return hostOfPort(remotePort).then((h) => {
+      return hostOfPort(remotePort, ev._source).then((h) => {
         hosts.set(ev.session_id, h && { ...h, session });
-        if (DEBUG) console.log(`[agent-board] ${ev.session_id.slice(0, 8)} runs in ${h ? h.path + (h.tty ? " (terminal)" : "") : "(unknown app)"}`);
+        if (DEBUG) console.log(`[agent-board] ${ev.session_id.slice(0, 8)} runs in ${h ? `${h.name} (${h.path || "?"})${h.terminal ? " in a terminal" : ""}` : "(unknown app)"}`);
       });
     },
   });
   server.on("listening", () => console.log(`[agent-board] hook server on 127.0.0.1:${cfg.port}`));
   server.on("error", (err) => {
     console.error(`[agent-board] hook server error: ${err.message}`);
-    tray?.setTitle(" 端口被占用");
+    trayError = "端口被占用";
+    refreshTray();
   });
 
   store.on("change", () => {
@@ -208,7 +212,7 @@ function wireIpc() {
   ipcMain.on("focus-host", (e, sessionId) => {
     if (!(overlayOf(e) || isConsole(e)) || typeof sessionId !== "string") return;
     const h = hosts.get(sessionId);
-    if (h) focusSession(h, h.session);
+    if (h) focusSession(h, h.session, { openExternal: (url) => shell.openExternal(url) });
   });
   ipcMain.on("focus-pet", (e, sessionId) => {
     if (!isConsole(e) || typeof sessionId !== "string") return;
@@ -295,6 +299,8 @@ function createOverlay(display) {
     ...display.workArea,
     // "panel" asks macOS for a non-activating panel so clicking a pet doesn't steal focus from your editor.
     type: process.platform === "darwin" ? "panel" : undefined,
+    // Windows has no such panel; a window that can't take focus keeps the editor focused instead.
+    ...(process.platform === "win32" ? { focusable: false } : {}),
     transparent: true,
     backgroundColor: "#00000000",
     frame: false,
@@ -584,14 +590,19 @@ function sendAvoid() {
 
 function openProject(cwd) {
   if (typeof cwd !== "string" || !path.isAbsolute(cwd)) return;
-  shell.openExternal("vscode://file" + encodeURI(cwd)).catch(() => shell.openPath(cwd));
+  // vscode://file/<path>: "/Users/..." on macOS, "/C:/Users/..." on Windows.
+  const p = cwd.replace(/\\/g, "/");
+  shell.openExternal("vscode://file" + encodeURI(p.startsWith("/") ? p : "/" + p)).catch(() => shell.openPath(cwd));
 }
 
 // ---------- menu bar ----------
-// A tiny blob-with-ears template icon, drawn in code so the repo needs no image assets.
+// A tiny blob-with-ears icon, drawn in code so the repo needs no image assets. On macOS it is a
+// template (the system tints it to match the menu bar); the Windows taskbar may be light or dark, so
+// there it is a blue blob with white eyes.
 function trayIcon() {
   const size = 36;
-  const buf = Buffer.alloc(size * size * 4);
+  const template = process.platform === "darwin";
+  const buf = Buffer.alloc(size * size * 4); // BGRA
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const bx = (x - 17.5) / 13;
@@ -600,19 +611,25 @@ function trayIcon() {
       const ear = (cx) => y >= 6 && y <= 13 && Math.abs(x - cx) <= (y - 6) * 0.55;
       if (ear(9) || ear(26)) on = true;
       const eye = (cx) => (x - cx) ** 2 + (y - 20) ** 2 <= 5;
-      if (eye(12.5) || eye(22.5)) on = false;
+      const isEye = eye(12.5) || eye(22.5);
       const i = (y * size + x) * 4;
-      buf[i + 3] = on ? 255 : 0;
+      if (template) {
+        if (on && !isEye) buf[i + 3] = 255; // eyes are holes
+      } else if (isEye) {
+        buf.fill(255, i, i + 4); // white
+      } else if (on) {
+        buf.set([0xe0, 0x9f, 0x4a, 0xff], i); // #4A9FE0
+      }
     }
   }
   const img = nativeImage.createFromBitmap(buf, { width: size, height: size, scaleFactor: 2 });
-  img.setTemplateImage(true);
+  if (template) img.setTemplateImage(true);
   return img;
 }
 
 function createTray() {
   tray = new Tray(trayIcon());
-  tray.setToolTip("Agent Board · 左键展开或收起控制台，右键打开菜单");
+  tray.setToolTip("Agent Board");
   // Left click toggles the console; the menu lives on right click.
   tray.on("click", () => setConsoleMode(settings.consoleMode === "full" ? "mini" : "full"));
   tray.on("right-click", () => {
@@ -648,7 +665,10 @@ function refreshTray() {
   if (!tray) return;
   const list = store ? store.snapshot() : [];
   const attention = list.filter((s) => s.state === "alert" || s.state === "wait").length;
-  tray.setTitle(attention ? ` ${attention}` : "");
+  // macOS shows the title next to the icon; Windows has no tray title, so the tooltip carries it too.
+  const note = trayError || (attention ? `${attention} 个等你处理` : "");
+  tray.setTitle(trayError ? ` ${trayError}` : attention ? ` ${attention}` : "");
+  tray.setToolTip(note ? `Agent Board · ${note}` : "Agent Board");
   const sessionItems = list.length
     ? list.map((s) => ({
         label: `${s.state === "alert" ? "❗" : s.state === "wait" ? "❓" : "•"} ${s.project} — ${STATE_LABEL[s.state] || s.state}`,

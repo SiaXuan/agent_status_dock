@@ -1243,7 +1243,7 @@
   const TANGLE = (function () { const r = rng(7), pts = []; let a = 0; for (let i = 0; i < 46; i++) { a += 1.9 + r() * 1.6; const rr = .35 + .65 * r(); pts.push([Math.cos(a) * rr, Math.sin(a) * rr * .8]); } return pts; })();
   // Dark line on a white halo, so it reads on light and dark desktops alike.
   function halo(X, path, w) { X.strokeStyle = "rgba(255,255,255,.92)"; X.lineWidth = w + 2.6; path(); X.stroke(); X.strokeStyle = INK; X.lineWidth = w; path(); X.stroke(); }
-  function mark(X, ch, x, y, size, col) { X.font = `800 ${size}px -apple-system, BlinkMacSystemFont, sans-serif`; X.textAlign = "center"; X.textBaseline = "middle"; X.lineWidth = 3; X.strokeStyle = "rgba(255,255,255,.92)"; X.strokeText(ch, x, y); X.fillStyle = col || INK; X.fillText(ch, x, y); X.textAlign = "start"; X.textBaseline = "alphabetic"; }
+  function mark(X, ch, x, y, size, col) { X.font = `800 ${size}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`; X.textAlign = "center"; X.textBaseline = "middle"; X.lineWidth = 3; X.strokeStyle = "rgba(255,255,255,.92)"; X.strokeText(ch, x, y); X.fillStyle = col || INK; X.fillText(ch, x, y); X.textAlign = "start"; X.textBaseline = "alphabetic"; }
   function drawOver(X, kind, x, y, S, t, q, A) {
     X.globalAlpha = A;
     X.lineCap = "round"; X.lineJoin = "round";
@@ -1593,14 +1593,14 @@
     if (!hop && !env.noBubbles) {
       const bx = wx - S * 1.45, by = I.gy + P.off - (2 * b + legH) * S - S * .25;
       if (env.bubble === "alert") { const n = P.anger > .5 ? 2 : 1; X.strokeStyle = "#E4572E"; X.fillStyle = "#E4572E"; X.lineWidth = 3.2; X.lineCap = "round"; for (let i = 0; i < n; i++) { const qx = bx + i * 8; X.beginPath(); X.moveTo(qx, by - 16); X.lineTo(qx + 1, by - 5); X.stroke(); X.beginPath(); X.arc(qx + 1, by + 1, 1.9, 0, 7); X.fill(); } }
-      else if (env.bubble === "wait") { X.fillStyle = c.b; X.font = "500 18px -apple-system, sans-serif"; X.fillText("?", bx - 4, by + 2); }
+      else if (env.bubble === "wait") { X.fillStyle = c.b; X.font = "500 18px -apple-system, 'Segoe UI', sans-serif"; X.fillText("?", bx - 4, by + 2); }
       else if (P.zz) {
         // Three z's of growing size drifting up and away.
         X.fillStyle = c.s;
         for (let i = 0; i < 3; i++) {
           const z = (t * .3 + i / 3) % 1;
           X.globalAlpha = Math.sin(z * Math.PI) * .9;
-          X.font = `600 ${Math.round(8 + z * 9)}px -apple-system, sans-serif`;
+          X.font = `600 ${Math.round(8 + z * 9)}px -apple-system, "Segoe UI", sans-serif`;
           X.fillText("z", hx + S * .35 + z * S * .7, hy - 2 - z * S * .9);
         }
         X.globalAlpha = 1;

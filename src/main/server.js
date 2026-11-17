@@ -20,7 +20,7 @@ function permissionOutput(decision) {
   return { hookSpecificOutput: { hookEventName: "PermissionRequest", decision: body } };
 }
 
-export function startHookServer({ port, token, onEvent, onPermission, identify }) {
+export function startHookServer({ port, token, onEvent, onPermission, identify, identifyWaitMs = 500 }) {
   const server = http.createServer((req, res) => {
     // Reject anything not addressed to loopback (blocks DNS-rebinding style requests from web pages).
     const host = String(req.headers.host || "").replace(/:\d+$/, "");
@@ -60,7 +60,7 @@ export function startHookServer({ port, token, onEvent, onPermission, identify }
       event._source = match[1];
       // Look up the calling app while this request is still open (Codex's curl exits right after).
       const lookup = identify ? identify(event, req.socket.remotePort) : null;
-      if (lookup) Promise.race([lookup, new Promise((r) => setTimeout(r, 500))]).catch(() => {}).then(() => dispatch(event));
+      if (lookup) Promise.race([lookup, new Promise((r) => setTimeout(r, identifyWaitMs))]).catch(() => {}).then(() => dispatch(event));
       else dispatch(event);
     });
 
