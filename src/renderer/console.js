@@ -3,6 +3,8 @@
 // a per-state summary and the window ring. States are symbols, not colors; details live in tooltips.
 (function () {
   "use strict";
+  // Windows gets a thin scrollbar (console.css); macOS keeps its own overlay scrollbar.
+  if (/^Win/.test(navigator.platform)) document.documentElement.classList.add("win");
   const Pets = window.Pets;
   const bridge = window.board || window.MockBoard.create();
   const $ = (id) => document.getElementById(id);

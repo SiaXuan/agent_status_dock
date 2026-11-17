@@ -134,6 +134,10 @@ body.mini .panel { display: none; }
 .s-in { background: var(--mix-4); }
 
 .list { list-style: none; margin: 0; padding: 0 6px 6px; overflow-y: auto; flex: 1; min-height: 0; }
+/* Windows: a thin scrollbar like macOS's, instead of the wide gray one (the class is set in console.js). */
+.win .list::-webkit-scrollbar { width: 6px; }
+.win .list::-webkit-scrollbar-track { background: transparent; }
+.win .list::-webkit-scrollbar-thumb { background: var(--bar); border-radius: 3px; }
 .empty { color: var(--muted); padding: 18px 10px; text-align: center; }
 .row { display: grid; grid-template-columns: 34px 1fr 22px auto; gap: 8px; align-items: center; padding: 6px; border-radius: 10px; cursor: pointer; }
 .row:hover { background: var(--soft); }
