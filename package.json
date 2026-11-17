@@ -16,8 +16,8 @@
     "hooks:install:codex": "node scripts/hooks.mjs install --agent codex",
     "hooks:uninstall:codex": "node scripts/hooks.mjs uninstall --agent codex",
     "icon": "electron scripts/make-icon.mjs",
-    "dist": "electron-builder --mac",
-    "dist:win": "electron-builder --win",
+    "dist": "electron-builder --mac --publish never",
+    "dist:win": "electron-builder --win --publish never",
     "test": "node --test test/*.test.mjs"
   },
   "devDependencies": {
