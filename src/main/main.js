@@ -1,7 +1,8 @@
 // Electron entry. One transparent, click-through overlay per display (pets can be dragged and thrown
 // between them), a floating console that collapses into a translucent pill, a menu bar icon, and the
 // local hook server that feeds everything.
-import { app, BrowserWindow, screen, ipcMain, Tray, Menu, nativeImage, shell } from "electron";
+import { app, BrowserWindow, screen, ipcMain, Tray, Menu, nativeImage, shell, dialog } from "electron";
+import { hooksInstalled, installHooks, uninstallHooks } from "../shared/hooks.js";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -43,6 +44,7 @@ let saveTimer = null;
 let trayTimer = null;
 const settings = { dnd: false, hidden: false, consoleMode: "full" };
 let openAtLogin = false;
+const hookState = { claude: false, codex: false }; // whether each agent's global settings carry our hooks
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
@@ -615,9 +617,22 @@ function createTray() {
   tray.on("click", () => setConsoleMode(settings.consoleMode === "full" ? "mini" : "full"));
   tray.on("right-click", () => {
     if (app.isPackaged) openAtLogin = app.getLoginItemSettings().openAtLogin;
+    for (const agent of Object.keys(hookState)) hookState[agent] = hooksInstalled(agent);
     refreshTray();
     tray.popUpContextMenu(trayMenu);
   });
+  refreshTray();
+}
+
+// Adds or removes Agent Board's hooks in the agent's global settings (same as `pnpm hooks:install`).
+function setHooks(agent, on) {
+  try {
+    if (on) installHooks(agent, loadConfig());
+    else uninstallHooks(agent);
+  } catch (err) {
+    dialog.showErrorBox(on ? "接入失败" : "断开失败", err.message);
+  }
+  hookState[agent] = hooksInstalled(agent);
   refreshTray();
 }
 
@@ -675,6 +690,8 @@ function refreshTray() {
     },
     { label: "桌宠回到默认位置", click: resetHomes },
     { type: "separator" },
+    { label: "接入 Claude Code", type: "checkbox", checked: hookState.claude, click: (item) => setHooks("claude", item.checked) },
+    { label: "接入 Codex", type: "checkbox", checked: hookState.codex, click: (item) => setHooks("codex", item.checked) },
     // Only the packaged app can be a login item; under `pnpm start` it would register Electron itself.
     ...(app.isPackaged
       ? [{
