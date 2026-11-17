@@ -11,46 +11,28 @@
 
 ## 安装
 
-```bash
-pnpm install
-pnpm dist
-```
+打开 `Agent Status Dock-<版本>-arm64.dmg`，把 app 拖进"应用程序"文件夹。只支持 Apple 芯片的 Mac。
 
-打好的 app 在 `dist/mac-arm64/Agent Status Dock.app`，拖进"应用程序"文件夹再打开。第一次启动会把自己加进登录项，开机自动运行；不需要的话在菜单里关掉"开机自动启动"。
+app 没有经过 Apple 公证，第一次打开会被系统拦下：到"系统设置 → 隐私与安全性"，在页面下方点"仍要打开"。
 
-不打包也能直接跑：`pnpm start`。
+第一次启动会把自己加进登录项，开机自动运行，不需要的话在菜单里关掉"开机自动启动"。菜单栏会出现一个小怪兽图标，左键开关控制台，右键是菜单。
 
-启动后菜单栏会出现一个小怪兽图标，左键开关控制台，右键是菜单。
+## 接入 Claude Code 和 Codex
 
-## 接入 Claude Code
+在菜单里勾上"接入 Claude Code"或"接入 Codex"，取消勾选就是断开。
 
-```bash
-pnpm hooks:install
-```
+- Claude Code 的设置写在 `~/.claude/settings.json`，Codex 的写在 `~/.codex/hooks.json`。只改 Agent Board 自己加的条目，改之前会在旁边备份原文件。
+- Codex 接入后要在 Codex 里输入 `/hooks`，信任 Agent Board 这几条才会生效。
+- 桌宠没开时 hook 自动跳过，不影响 agent 正常使用。
+- Codex 会话暂时没有花费和上下文数据。
 
-装到 `~/.claude/settings.json`，所有会话都会出现桌宠。只在一个项目里试：
+从源码运行时也可以用命令装，`--project` 只装到一个项目里：
 
 ```bash
+pnpm hooks:install            # 或 hooks:install:codex
+pnpm hooks:uninstall          # 或 hooks:uninstall:codex
 node scripts/hooks.mjs install --project /path/to/project
 ```
-
-卸载：
-
-```bash
-pnpm hooks:uninstall
-```
-
-安装和卸载只改本项目加的条目，改之前会备份原文件。桌宠没开时 hook 自动跳过，不影响 Claude Code。
-
-## 接入 Codex
-
-```bash
-pnpm hooks:install:codex
-```
-
-装完在 Codex 里输入 `/hooks`，信任 Agent Board 这几条后才生效。卸载用 `pnpm hooks:uninstall:codex`。
-
-Codex 会话暂时没有花费和上下文数据。
 
 ## 使用
 
@@ -118,7 +100,13 @@ pnpm sim
 
 ## 开发
 
-`pnpm dev` 启动时会打印收到的每个 hook 事件。`pnpm icon` 重新生成应用图标（`build/icon.icns`）。
+```bash
+pnpm install
+pnpm start      # 从源码运行
+pnpm dev        # 同上，并打印收到的每个 hook 事件
+pnpm dist       # 打包，生成 dist/Agent Status Dock-<版本>-arm64.dmg
+pnpm icon       # 重新生成应用图标 build/icon.icns
+```
 
 不开 Electron 也能看页面，会自动用模拟数据：
 
