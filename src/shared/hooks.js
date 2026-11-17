@@ -26,10 +26,13 @@ export const AGENTS = {
       "Stop", "Interrupt", "SubagentStart", "SubagentStop", "PreCompact", "PostCompact",
     ],
     file: (dir) => path.join(dir || os.homedir(), ".codex", "hooks.json"),
-    // `|| true`: when Agent Board is not running the hook just does nothing.
+    // `|| true` / `|| exit /b 0`: when Agent Board is not running the hook just does nothing.
+    // Codex runs `command` with the user's shell (sh -lc) and, on Windows, `commandWindows` with
+    // cmd.exe /C, where curl.exe ships with Windows 10 and later.
     handler: (url, timeout) => ({
       type: "command",
       command: `curl -s -m ${Math.max(1, timeout - 1)} -X POST -H 'Content-Type: application/json' --data-binary @- '${url}' || true`,
+      commandWindows: `curl.exe -s -m ${Math.max(1, timeout - 1)} -X POST -H "Content-Type: application/json" --data-binary @- "${url}" || exit /b 0`,
       timeout,
     }),
     isOurs: (h) => h && h.type === "command" && typeof h.command === "string" && h.command.includes("http://127.0.0.1:") && h.command.includes("/hook/codex/"),
