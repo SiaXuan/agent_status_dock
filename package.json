@@ -16,7 +16,7 @@
     "hooks:install:codex": "node scripts/hooks.mjs install --agent codex",
     "hooks:uninstall:codex": "node scripts/hooks.mjs uninstall --agent codex",
     "icon": "electron scripts/make-icon.mjs",
-    "dist": "electron-builder --mac dir"
+    "dist": "electron-builder --mac"
   },
   "devDependencies": {
     "electron": "45.2.3",
@@ -34,7 +34,7 @@
       "buildResources": "build"
     },
     "mac": {
-      "target": "dir",
+      "target": "dmg",
       "icon": "build/icon.icns",
       "category": "public.app-category.developer-tools",
       "identity": "-",
