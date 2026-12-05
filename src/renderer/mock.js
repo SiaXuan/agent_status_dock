@@ -12,7 +12,7 @@
       const mk = (id, project, type, colorIdx, state, ago, extra) => Object.assign({
         id, source: "claude", project, root: "/mock/" + project, cwd: "/mock/" + project, type, colorIdx,
         state, stateSince: now - ago * 1000, createdAt: now - 3600_000, tool: null, message: "", task: "", reply: "",
-        turnStart: 0, pending: null, subagents: [], ctx: [.12, .41, .06, .88, .23, .65, .02, .5]["abcdefgh".indexOf(id)] || .3,
+        turnStart: 0, pending: null, subagents: [], background: [], crons: [], ctx: [.12, .41, .06, .88, .23, .65, .02, .5]["abcdefgh".indexOf(id)] || .3,
       }, extra || {});
       const sessions = [
         mk("a", "web-shop", "fe", 0, "busy", 5, { task: "把购物车改成侧边抽屉，顺便修一下移动端的布局", turnStart: now - 192_000, tool: { name: "Edit", kind: "write", verb: "改", label: "改 Cart.tsx", text: "src/Cart.tsx" }, step: "2/4 改购物车抽屉" }),
@@ -23,6 +23,15 @@
           pending: { id: "q1", external: true, kind: "question", toolName: "AskUserQuestion", summary: "", questions: [{ q: "要不要顺便把注册页也改了？", options: ["一起改 (Recommended)", "只改登录页"] }, { q: "Face ID 失败几次后退回密码？", options: ["1 次", "3 次", "不限"] }] } }),
         mk("f", "thesis", "doc", 5, "compact", 1, { task: "润色第三章", turnStart: now - 1200_000 }),
         mk("g", "scripts", "misc", 6, "done", 0.5, { reply: "脚本写好了，生成了 3 个文件。" }),
+        mk("i", "agent_board", "mo", 8, "bg", 60, {
+          task: "跑一遍 Windows 冒烟测试", reply: "已经推上去了，跑完我再看截图。",
+          subagents: [{ id: "a1", type: "general-purpose", since: now - 95_000 }],
+          background: [
+            { id: "b1", type: "shell", label: "gh run watch 44034544721 --exit-status", since: now - 250_000 },
+            { id: "a1", type: "subagent", label: "查 Claude Code 后台任务的 hook", agentType: "general-purpose", since: now - 95_000 },
+          ],
+          crons: [{ id: "c1", schedule: "*/20 * * * *", recurring: true, prompt: "检查部署" }],
+        }),
       ];
       const usage = {
         at: now,

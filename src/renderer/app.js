@@ -13,8 +13,16 @@
 
   const STATE_LABEL = {
     spawn: "刚上线", idle: "待命", think: "思考中", busy: "干活中", wait: "等你回复", alert: "等你批准",
-    compact: "压缩上下文", done: "完成了", sleep: "睡着了", faint: "出错了", leave: "下线",
+    compact: "压缩上下文", done: "完成了", sleep: "睡着了", faint: "出错了", leave: "下线", bg: "后台运行中",
   };
+  // Background task types as Claude Code names them.
+  const TASK_TYPE = { shell: "命令", subagent: "agent", monitor: "监控", workflow: "流程", teammate: "队友", "cloud session": "云端会话", "mcp task": "MCP 任务" };
+  function runFor(since) {
+    const m = Math.floor((Date.now() - since) / 60000);
+    return m < 1 ? "不到 1 分钟" : m < 60 ? `${m} 分钟` : `${Math.floor(m / 60)} 小时 ${m % 60} 分`;
+  }
+  // Duration before the label, so a long command cut off at the card's edge still shows it.
+  const bgLine = (t) => `${TASK_TYPE[String(t.type).toLowerCase()] || t.type || "任务"} · ${runFor(t.since)} · ${t.label}`;
   // While busy, say what it is doing in the agent's own terms (set by the main process per agent).
   const doing = (s) => (s.state === "busy" && s.tool && (s.tool.label || s.tool.name)) || STATE_LABEL[s.state] || s.state;
   const ASK = { apply_patch: "想修改文件", Bash: "想运行命令", Edit: "想修改文件", MultiEdit: "想修改文件", Write: "想写入文件", Read: "想读取文件", WebFetch: "想访问网页", WebSearch: "想搜索", NotebookEdit: "想修改 notebook" };
@@ -153,7 +161,7 @@
   function pauseFor(state) {
     if (state === "busy") return 12 + Math.random() * 14;
     if (state === "think" || state === "compact") return 8 + Math.random() * 8;
-    if (state === "wait") return 20 + Math.random() * 20;
+    if (state === "wait" || state === "bg") return 20 + Math.random() * 20;
     return 4 + Math.random() * 6;
   }
   const localHome = (s) => (s.home ? { x: s.home.gx - world.origin.x, y: s.home.gy - world.origin.y } : null);
@@ -361,7 +369,7 @@
         else if (T - p.landT < 0.35) st = "land";
       }
       const stT = st === "land" ? T - p.landT : age;
-      const env = { st, bubble: s.state, stT, sid: s.state + ":" + s.stateSince, cursor, pr, parts, tool: s.tool && (s.tool.kind || s.tool.name), ctx: s.ctx };
+      const env = { st, bubble: s.state, stT, sid: s.state + ":" + s.stateSince, cursor, pr, parts, tool: s.tool && (s.tool.kind || s.tool.name), ctx: s.ctx, alarm: !!(s.crons && s.crons.length) };
 
       // Subagent hoppers bounce beside their parent and merge back into it when they finish.
       const hideSubs = (s.state === "spawn" && age < 2.2) || s.state === "leave";
@@ -595,8 +603,16 @@
       if (s.step && STEP_STATES.includes(s.state)) card.append(el("div", "msg", "步骤 " + s.step));
       if (s.task) card.append(el("div", "msg", "任务：" + s.task));
     }
-    if (s.subagents && s.subagents.length) {
+    const bg = s.background || [];
+    if (bg.length) {
+      card.append(el("div", "muted small", "后台"));
+      for (const t of bg.slice(0, 6)) card.append(el("div", "bgline", bgLine(t)));
+      if (bg.length > 6) card.append(el("div", "muted small", `另有 ${bg.length - 6} 个`));
+    } else if (s.subagents && s.subagents.length) {
       card.append(el("div", "muted small", "subagent：" + s.subagents.map((a) => a.type || "agent").join("、")));
+    }
+    for (const c of (s.crons || []).slice(0, 3)) {
+      card.append(el("div", "muted small", `定时唤醒 ${c.schedule}${c.recurring ? "，循环" : ""}${c.prompt ? "：" + c.prompt : ""}`));
     }
     const links = el("div", "links");
     const open = el("button", "link", "在 VS Code 打开项目");

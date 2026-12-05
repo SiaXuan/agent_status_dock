@@ -84,6 +84,12 @@ body.mini .panel { display: none; }
   content: ""; width: 7px; height: 7px; border-radius: 50%;
   border: 1.6px solid var(--ink); border-right-color: transparent; animation: spin .9s linear infinite;
 }
+/* Background work still running after the turn: a small hourglass that turns over now and then. */
+.badge.bg::after {
+  content: ""; width: 7px; height: 9px; background: var(--ink);
+  clip-path: polygon(0 0, 100% 0, 58% 50%, 100% 100%, 0 100%, 42% 50%); animation: flip 3s ease-in-out infinite;
+}
+@keyframes flip { 0%, 80% { transform: rotate(0); } 100% { transform: rotate(180deg); } }
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.18); } }
 .info {

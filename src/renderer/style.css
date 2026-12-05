@@ -87,6 +87,7 @@ body.mock { background: #6E7F94; }
 #card .msg { color: #44443F; font-size: 12px; margin-bottom: 6px; max-height: 80px; overflow: hidden; }
 #card .small { font-size: 11px; }
 #card .q { font-size: 12.5px; margin: 0 0 5px; }
+#card .bgline { font-size: 12px; color: #44443F; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #card .opts { font-size: 12px; color: #6B6A65; margin: 0 0 10px; }
 #card .go {
   width: 100%;

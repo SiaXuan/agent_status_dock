@@ -330,6 +330,8 @@
       else sleepPose(P, t);
     }
     else if (st === "sleep") sleepPose(P, t);
+    // The turn is over but work it started is still running: sits and keeps an eye on it, hourglass overhead.
+    else if (st === "bg") { P.sy = .92 + .015 * s(t * 1.6); P.sx = 1 / P.sy; P.arms = [.22, .22]; mood(P, "calm"); P.over = "hourglass"; P.scan = [s(t * .4) * .5, .15]; P.earT = .3; P.stalks = [s(t * .5) * .25, s(t * .6 + 1) * .25]; P.tilt = s(t * .4) * .04; }
     else if (st === "puff") { P.pt = 1; P.shx = s(t * 30) * .8; P.earT = 1.15; mood(P, "surprised"); P.vein = 1; P.arms = [1.6, 1.6]; P.mouth = "zig"; }
     else if (st === "faint") { P.fall = 1; mood(P, "sad"); P.mode = "dizzy"; P.arms = [.25, .25]; P.earT = .9; P.mouth = "wavy"; P.stalks = [-.9, .9]; }
     else if (st === "leave") { if (stT < .5) { wave(P, sp, t); mood(P, "happy"); } }
@@ -1271,6 +1273,24 @@
     } else if (kind === "zz") {
       for (let i = 0; i < 2; i++) { const z = (t * .5 + i / 2) % 1; X.globalAlpha = A * Math.sin(z * Math.PI); mark(X, "z", x + z * S * .4, y - z * S * .4, Math.round(10 + z * 6)); }
       X.globalAlpha = A;
+    } else if (kind === "hourglass") {
+      // Sand runs down for a few seconds, then the glass turns over and starts again.
+      const CYC = 5, ph = (t % CYC) / CYC, run = Math.min(1, ph / .88), flip = clamp01((ph - .88) / .12);
+      const h = S * .34, w = S * .22;
+      X.save(); X.translate(x, y - h * .3); X.rotate(easeInOut(flip) * Math.PI);
+      // A pale glass so it reads on any desktop.
+      const glass = () => { X.beginPath(); X.moveTo(-w, -h); X.lineTo(w, -h); X.lineTo(w * .16, 0); X.lineTo(w, h); X.lineTo(-w, h); X.lineTo(-w * .16, 0); X.closePath(); };
+      X.fillStyle = "rgba(255,255,255,.85)"; glass(); X.fill();
+      // Top bulb empties, bottom fills, a thin stream between them.
+      X.fillStyle = "#F2B134";
+      const top = 1 - run, bot = run;
+      if (top > .02) { X.beginPath(); X.moveTo(-w * top * .9, -h * top * .9); X.lineTo(w * top * .9, -h * top * .9); X.lineTo(0, 0); X.closePath(); X.fill(); }
+      if (bot > .02) { const k = bot; X.beginPath(); X.moveTo(-w * .9, h * .95); X.lineTo(w * .9, h * .95); X.lineTo(w * .9 * (1 - k), h * (1 - k * .95)); X.lineTo(-w * .9 * (1 - k), h * (1 - k * .95)); X.closePath(); X.fill(); }
+      if (flip === 0 && run < 1) X.fillRect(-.7, 0, 1.4, h * (1 - bot * .95));
+      // The glass and its two caps.
+      halo(X, glass, 1.6);
+      halo(X, () => { X.beginPath(); X.moveTo(-w * 1.3, -h); X.lineTo(w * 1.3, -h); X.moveTo(-w * 1.3, h); X.lineTo(w * 1.3, h); }, 2.6);
+      X.restore();
     } else if (kind === "idea") {
       const k = easeBack(clamp01(q * 2.5)), R = S * .32 * k;
       X.strokeStyle = "#F2B134"; X.lineWidth = 2.2;
@@ -1278,6 +1298,25 @@
       if (k > .1) mark(X, "!", x, y - R * .1, Math.round(16 * k), "#E4572E");
     }
     X.globalAlpha = 1;
+  }
+
+  // A small alarm clock standing on the ground, ticking.
+  function drawClock(X, x, y, S, t) {
+    const r = S * .3, tick = Math.floor(t) % 2 ? .05 : -.05;
+    X.save(); X.translate(x, y); X.rotate(tick);
+    X.lineCap = "round"; X.lineJoin = "round";
+    // Bells and feet.
+    X.fillStyle = "#E4572E";
+    [-1, 1].forEach((d) => { X.beginPath(); X.arc(d * r * .68, -r * .92, r * .34, Math.PI, 0); X.closePath(); X.fill(); });
+    [-1, 1].forEach((d) => halo(X, () => { X.beginPath(); X.arc(d * r * .68, -r * .92, r * .34, Math.PI, 0); X.closePath(); }, 1.4));
+    halo(X, () => { X.beginPath(); X.moveTo(-r * .55, r * .78); X.lineTo(-r * .82, r * 1.12); X.moveTo(r * .55, r * .78); X.lineTo(r * .82, r * 1.12); }, 1.6);
+    // Face and hands.
+    X.fillStyle = PAPER; X.beginPath(); X.arc(0, 0, r, 0, 7); X.fill();
+    halo(X, () => { X.beginPath(); X.arc(0, 0, r, 0, 7); }, 1.6);
+    const m = t * .5, hr = t * .04;
+    X.strokeStyle = INK; X.lineWidth = 1.5;
+    X.beginPath(); X.moveTo(0, 0); X.lineTo(Math.sin(m) * r * .72, -Math.cos(m) * r * .72); X.moveTo(0, 0); X.lineTo(Math.sin(hr) * r * .45, -Math.cos(hr) * r * .45); X.stroke();
+    X.restore();
   }
 
   // Hula hoop round the waist: the back half is drawn behind the body, the front half in front.
@@ -1605,6 +1644,8 @@
         }
         X.globalAlpha = 1;
       }
+      // Asleep with a wake-up scheduled: a little alarm clock beside it.
+      if (P.zz && env.alarm) drawClock(X, wx - sp.side * S * 1.75, I.gy - S * .42, S, t);
       if (P.over) { I.overKind = P.over; I.overQ = P.overQ || 0; }
       I.overA = (I.overA || 0) + ((P.over ? 1 : 0) - (I.overA || 0)) * Math.min(1, dt * 7);
       if (I.overA > .02 && I.overKind) drawOver(X, I.overKind, hx + sp.side * S * .15, hy - S * .55, S, t, I.overQ, I.overA);

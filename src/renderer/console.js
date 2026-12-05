@@ -12,16 +12,17 @@
 
   const STATE_LABEL = {
     spawn: "刚上线", idle: "待命", think: "思考中", busy: "干活中", wait: "等你回复", alert: "等你批准",
-    compact: "压缩上下文", done: "完成了", sleep: "睡着了", faint: "出错了", leave: "下线",
+    compact: "压缩上下文", done: "完成了", sleep: "睡着了", faint: "出错了", leave: "下线", bg: "后台运行中",
   };
+  const TASK_TYPE = { shell: "命令", subagent: "agent", monitor: "监控", workflow: "流程", teammate: "队友", "cloud session": "云端会话", "mcp task": "MCP 任务" };
   // While busy, say what it is doing in the agent's own terms (set by the main process per agent).
   const doing = (s) => (s.state === "busy" && s.tool && (s.tool.label || s.tool.name)) || STATE_LABEL[s.state] || s.state;
   const STEP_STATES = ["think", "busy", "alert", "wait", "compact"];
   const AGENT_NAME = { claude: "Claude Code", codex: "Codex" };
   // States are shown as symbols, never as colors (colors belong to the pets themselves).
-  const STATE_GLYPH = { alert: "!", wait: "?", faint: "×", busy: "", compact: "≋", think: "…", done: "✓", sleep: "z", spawn: "·", idle: "·", leave: "·" };
-  const CHIP_ORDER = ["alert", "wait", "faint", "busy", "compact", "think", "done", "sleep", "idle"];
-  const STATE_ORDER = { alert: 0, wait: 1, faint: 2, busy: 3, compact: 3, think: 4, spawn: 5, idle: 5, done: 6, sleep: 7, leave: 8 };
+  const STATE_GLYPH = { alert: "!", wait: "?", faint: "×", busy: "", compact: "≋", think: "…", done: "✓", sleep: "z", spawn: "·", idle: "·", leave: "·", bg: "" };
+  const CHIP_ORDER = ["alert", "wait", "faint", "busy", "compact", "think", "bg", "done", "sleep", "idle"];
+  const STATE_ORDER = { alert: 0, wait: 1, faint: 2, busy: 3, compact: 3, think: 4, bg: 4, spawn: 5, idle: 5, done: 6, sleep: 7, leave: 8 };
   const HOUR = 3600_000;
   const RING_C = 2 * Math.PI * 27;
   const PILL_C = 2 * Math.PI * 7.5;
@@ -263,7 +264,12 @@
       if (prompt) lines.push("任务：" + prompt);
       if (u) lines.push(`${modelName(u.model)} · ${fmtTokens(u.tokens)} tokens · ${fmtCost(u.cost)}`, `上下文 ${fmtTokens(u.context)} / ${fmtTokens(u.window)}（${Math.round(frac * 100)}%）`);
       if (s.turnStart && ["think", "busy", "compact", "alert", "wait"].includes(s.state)) lines.push("本轮 " + fmtTimer(Date.now() - s.turnStart));
-      if (s.subagents && s.subagents.length) lines.push(`subagent ×${s.subagents.length}`);
+      const bg = s.background || [];
+      if (bg.length) {
+        for (const t of bg.slice(0, 4)) lines.push(`后台 ${TASK_TYPE[String(t.type).toLowerCase()] || t.type || "任务"} · ${fmtTimer(Date.now() - t.since)} · ${t.label}`);
+        if (bg.length > 4) lines.push(`后台另有 ${bg.length - 4} 个`);
+      } else if (s.subagents && s.subagents.length) lines.push(`subagent ×${s.subagents.length}`);
+      for (const c of (s.crons || []).slice(0, 2)) lines.push(`定时唤醒 ${c.schedule}${c.recurring ? "，循环" : ""}`);
       tip(r.li, lines.join("\n"));
       r.ring.setAttribute("aria-label", `上下文 ${Math.round(frac * 100)}%`);
     });

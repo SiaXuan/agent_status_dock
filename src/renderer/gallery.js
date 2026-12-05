@@ -27,6 +27,7 @@
     ["idle", "belly", "上下文越多肚子越大"], ["compact", null, "压缩上下文：转呼啦圈瘦身"],
     ["其他状态"],
     ["sleep", null, "睡觉"], ["alert", null, "等你批准（先眼巴巴，再生气）"], ["done", null, "完成 → 打哈欠 → 睡着"], ["faint", null, "出错晕倒"],
+    ["bg", null, "后台运行中：坐着盯着，头顶沙漏"], ["sleep", "alarm", "睡着，定了闹钟（定时唤醒）"],
     ["走动"],
     ["walk", null, "左右走，会转身"], ["idle", "turn", "慢慢转一圈"],
   ];
@@ -103,9 +104,9 @@
       const sid = c.st + (loop ? Math.floor(age / loop) : "");
       const yaw = c.act === "turn" ? age * 1.2 : undefined;
       const mood = c.act && c.act.startsWith("mood:") ? c.act.slice(5) : undefined;
-      const act = mood || c.act === "turn" ? undefined : c.act;
+      const act = mood || c.act === "turn" || c.act === "alarm" ? undefined : c.act;
       const ctx = c.act === "belly" ? (age * .06) % 1 : c.st === "compact" ? .85 : undefined;
-      Pets.renderCreature(c.ctx, c.inst, T, dt, { st: c.st, act, bubble: c.st, stT, sid, cursor: null, pr, parts: c.parts, yaw, mood, ctx, noBubbles: !!mood });
+      Pets.renderCreature(c.ctx, c.inst, T, dt, { st: c.st, act, bubble: c.st, stT, sid, cursor: null, pr, parts: c.parts, yaw, mood, ctx, noBubbles: !!mood, alarm: c.act === "alarm" });
       c.parts.step(dt);
       c.parts.draw(c.ctx, pr);
     }
