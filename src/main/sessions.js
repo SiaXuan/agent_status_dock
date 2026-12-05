@@ -2,6 +2,7 @@
 // Pet states: spawn idle think busy wait alert compact done sleep faint leave
 import { EventEmitter } from "node:events";
 import crypto from "node:crypto";
+import { backgroundFrom, cronsFrom, parseTaskNotification, withoutTask } from "./background.js";
 import { activityOf, choiceOf, codexCommand, insidePath, isAbsolutePath, nextPlan, patchFiles, planStep, summarizeTool } from "./activity.js";
 
 const MAX_TEXT = 240;
@@ -102,6 +103,11 @@ export class SessionStore extends EventEmitter {
         turnStart: 0,
         pending: null,
         subagents: new Map(),
+        // Work left running after the turn ends, and scheduled wake-ups (see background.js).
+        background: [],
+        crons: [],
+        // Background tool calls started this turn: { id: tool_use_id, label, since }, for start times.
+        launched: [],
       };
       this.sessions.set(s.id, s);
     }
@@ -125,20 +131,30 @@ export class SessionStore extends EventEmitter {
         if (ev.source === "startup" || Date.now() - s.createdAt < 1000) this.setState(s, "spawn");
         else this.setState(s, "idle");
         break;
-      case "UserPromptSubmit":
+      case "UserPromptSubmit": {
         s.pending = null;
-        s.message = trim(ev.prompt);
-        s.task = trim(ev.prompt, 400);
+        // Claude Code starts a turn itself when background work reports back; the prompt is then the
+        // notification, not something you typed, so the task stays what you asked for.
+        const note = parseTaskNotification(ev.prompt);
+        if (note) {
+          this.taskEnded(s, note);
+          s.message = note.summary || "后台任务有结果了";
+        } else {
+          s.message = trim(ev.prompt);
+          s.task = trim(ev.prompt, 400);
+        }
         s.reply = "";
         s.tool = null;
         s.plan = null;
         s.turnStart = Date.now();
         this.setState(s, "think");
         break;
+      }
       case "PreToolUse":
         // A new tool call means any dialog the user answered in the terminal is over.
         if (s.pending?.external) s.pending = null;
         s.tool = activityOf(s.source, ev.tool_name, ev.tool_input, s.cwd);
+        this.noteBackground(s, ev);
         {
           const plan = nextPlan(s.plan, ev.tool_name, ev.tool_input);
           if (plan !== undefined) s.plan = plan;
@@ -185,7 +201,12 @@ export class SessionStore extends EventEmitter {
         }
         s.turnStart = 0;
         s.plan = null;
-        this.setState(s, "done");
+        this.updateBackground(s, ev);
+        s.launched = [];
+        if (Array.isArray(ev.background_tasks)) this.log(`  ⧗ background: ${s.background.map((t) => `${t.type} ${t.label}`.slice(0, 60)).join(" | ") || "none"}`);
+        // Work still running in the background (or a wake-up scheduled) means the session is paused,
+        // not finished: it comes back on its own when that work reports.
+        this.setState(s, s.background.length ? "bg" : "done");
         break;
       case "Interrupt":
         // Codex: the user stopped the turn. Nothing is running and nothing is being asked.
@@ -206,14 +227,19 @@ export class SessionStore extends EventEmitter {
         this.setState(s, "think");
         break;
       case "SubagentStart":
-        if (ev.agent_id) s.subagents.set(ev.agent_id, { id: ev.agent_id, type: String(ev.agent_type || "") });
+        if (ev.agent_id) s.subagents.set(ev.agent_id, { id: ev.agent_id, type: String(ev.agent_type || ""), since: Date.now() });
         break;
       case "SubagentStop":
         if (ev.agent_id) s.subagents.delete(ev.agent_id);
+        // Carries the session's background list too, so a background agent finishing is seen at once.
+        this.updateBackground(s, ev);
+        if (s.state === "bg" && !s.background.length) this.setState(s, "done");
         break;
       case "SessionEnd":
         s.pending = null;
         s.subagents.clear();
+        s.background = [];
+        s.crons = [];
         this.setState(s, "leave");
         setTimeout(() => {
           if (s.state === "leave" && this.sessions.get(s.id) === s) {
@@ -300,6 +326,43 @@ export class SessionStore extends EventEmitter {
     this.changed();
   }
 
+  // Background tool calls and TaskStop during a turn. Claude Code's own list (on Stop) is what counts;
+  // this only keeps start times and drops a task as soon as it is stopped.
+  noteBackground(s, ev) {
+    const inp = ev.tool_input && typeof ev.tool_input === "object" ? ev.tool_input : {};
+    if (inp.run_in_background === true) {
+      const label = String(inp.command || inp.description || inp.subagent_type || "").replace(/\s+/g, " ").trim().slice(0, 120);
+      s.launched.push({ id: String(ev.tool_use_id || ""), label, since: Date.now() });
+    }
+    if (ev.tool_name === "TaskStop" || ev.tool_name === "KillShell") {
+      const id = String(inp.task_id || inp.shell_id || inp.id || "");
+      if (id) this.taskEnded(s, { taskId: id });
+    }
+  }
+
+  updateBackground(s, ev) {
+    const known = [...s.background, ...s.launched, ...[...s.subagents.values()].map((a) => ({ id: a.id, since: a.since }))];
+    const list = backgroundFrom(ev.background_tasks, known);
+    if (list) s.background = list;
+    const crons = cronsFrom(ev.session_crons);
+    if (crons) s.crons = crons;
+  }
+
+  // A background task ended (its notification arrived, or it was stopped).
+  taskEnded(s, note) {
+    const before = s.background.length;
+    s.background = withoutTask(s.background, note);
+    if (note.taskId && s.subagents.has(note.taskId)) s.subagents.delete(note.taskId);
+    if (s.state === "bg" && !s.background.length) this.setState(s, "done");
+    return s.background.length !== before;
+  }
+
+  // From the transcript watcher: Claude Code queued a <task-notification> for this session.
+  backgroundDone(sessionId, note) {
+    const s = this.sessions.get(sessionId);
+    if (s && this.taskEnded(s, note)) this.changed();
+  }
+
   releaseAll() {
     for (const id of [...this.waiters.keys()]) this.resolve(id, null, "shutdown");
   }
@@ -360,6 +423,8 @@ export class SessionStore extends EventEmitter {
         createdAt: s.createdAt,
         pending: s.pending ? { ...s.pending } : null,
         subagents: [...s.subagents.values()],
+        background: s.background.map((t) => ({ ...t })),
+        crons: s.crons.map((c) => ({ ...c })),
       }));
   }
 }

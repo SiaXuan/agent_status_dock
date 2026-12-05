@@ -19,7 +19,7 @@ const UI_STATE_PATH = path.join(CONFIG_DIR, "ui-state.json");
 const MINI_H = 32;
 const STATE_LABEL = {
   spawn: "刚上线", idle: "待命", think: "思考中", busy: "干活中", wait: "等你回复", alert: "等你批准",
-  compact: "压缩上下文", done: "完成了", sleep: "睡着了", faint: "出错了", leave: "下线",
+  compact: "压缩上下文", done: "完成了", sleep: "睡着了", faint: "出错了", leave: "下线", bg: "后台运行中",
 };
 
 const overlays = new Map(); // displayId -> { win, display, cursor }
@@ -146,6 +146,8 @@ function init() {
   });
 
   usage = new UsageTracker();
+  // Background work that ended, read from the transcripts (Claude Code queues a notification there).
+  usage.on("task-done", (note) => store.backgroundDone(note.sessionId, note));
   usage.on("change", (summary) => {
     send(consoleWin, "usage", summary);
     broadcastState();

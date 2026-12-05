@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { EventEmitter } from "node:events";
 import { StringDecoder } from "node:string_decoder";
+import { parseQueuedNotification } from "./background.js";
 
 const HOUR = 3600_000;
 const BLOCK_MS = 5 * HOUR;
@@ -217,6 +218,8 @@ export class UsageTracker extends EventEmitter {
     this.files = new Map();
     this.messages = new Map();
     this.meta = new Map();
+    this.scanned = false; // set after the first pass over existing transcripts
+    this.notes = []; // task notifications read this pass
     this.busy = false;
     this.latest = null;
   }
@@ -299,6 +302,12 @@ export class UsageTracker extends EventEmitter {
             changed = true;
             continue;
           }
+          // Background work announcing its end; only lines written after the first scan matter.
+          const note = isSubagent || !this.scanned ? null : parseQueuedNotification(line);
+          if (note) {
+            this.notes.push(note);
+            continue;
+          }
           const m = isSubagent ? null : parseMetaLine(line);
           if (m) {
             const { sessionId, ...fields } = m;
@@ -330,6 +339,8 @@ export class UsageTracker extends EventEmitter {
     this.busy = true;
     try {
       for (const [p, st] of await this.listFiles()) await this.readNew(p, st);
+      this.scanned = true;
+      for (const note of this.notes.splice(0)) this.emit("task-done", note);
       await this.readPlan();
       this.latest = summarize(this.messages.values(), this.meta);
       this.latest.plan = planFromState(this.planState, this.latest.at);
