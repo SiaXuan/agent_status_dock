@@ -2,7 +2,7 @@
 // Plays fake Claude Code hook events against a running Agent Board, so you can see every pet state
 // without touching your real settings.
 //
-//   pnpm sim          full scenario (about a minute): seven projects, subagents, compaction, an error, an approval
+//   pnpm sim          full scenario (about a minute): seven projects, subagents, compaction, background work, an error, an approval
 //   pnpm sim perm     one approval request; prints what you decided on the pet
 //   pnpm sim end      ends all simulated sessions
 import fs from "node:fs";
@@ -104,8 +104,20 @@ async function scenario() {
       await send("churn-model", "PreCompact", { trigger: "auto", custom_instructions: null });
       await sleep(9000);
       await send("churn-model", "PostCompact", { trigger: "auto", compact_summary: "..." });
-      await tool("churn-model", "Bash", { command: "python train.py" }, 8000);
-      await send("churn-model", "Stop", { last_assistant_message: "AUC 0.87。" });
+      // Training goes to the background: the turn ends, but the pet waits with an hourglass until it reports.
+      const train = { command: "python train.py --epochs 20", run_in_background: true };
+      await send("churn-model", "PreToolUse", { tool_name: "Bash", tool_use_id: "sim-train", tool_input: train });
+      await send("churn-model", "PostToolUse", { tool_name: "Bash", tool_use_id: "sim-train", tool_input: train, tool_response: {} });
+      await send("churn-model", "Stop", {
+        last_assistant_message: "训练在后台跑着，跑完我看结果。",
+        background_tasks: [{ id: "sim-bg1", type: "shell", status: "running", command: train.command }],
+        session_crons: [],
+      });
+      await sleep(14000);
+      const note = `<task-notification>\n<task-id>sim-bg1</task-id>\n<tool-use-id>sim-train</tool-use-id>\n<status>completed</status>\n<summary>Background command "${train.command}" completed (exit code 0)</summary>\n</task-notification>`;
+      await send("churn-model", "UserPromptSubmit", { prompt: note });
+      await tool("churn-model", "Read", { file_path: path.join(SIM_ROOT, "churn-model/metrics.json") }, 3000);
+      await send("churn-model", "Stop", { last_assistant_message: "AUC 0.87。", background_tasks: [], session_crons: [] });
     })(),
     (async () => {
       await send("infra", "UserPromptSubmit", { prompt: "升级集群节点" });
