@@ -656,7 +656,9 @@
     const links = el("div", "links");
     const open = el("button", "link", "在 VS Code 打开项目");
     open.addEventListener("click", () => bridge.openProject(s.cwd));
-    links.append(open);
+    const bye = el("button", "link bye", "下线");
+    bye.addEventListener("click", () => { closeCard(); bridge.closeSession(s.id); });
+    links.append(open, bye);
     card.append(links);
     card.hidden = false;
     positionCard(performance.now() / 1000);

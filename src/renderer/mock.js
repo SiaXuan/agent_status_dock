@@ -85,6 +85,14 @@
         },
         openProject(cwd) { console.log("[mock] open", cwd); },
         focusHost(id) { console.log("[mock] focus host of", id); },
+        closeSession(id) {
+          const s = sessions.find((x) => x.id === id);
+          if (!s) return;
+          s.state = "leave";
+          s.stateSince = Date.now();
+          emit();
+          setTimeout(() => { sessions.splice(sessions.indexOf(s), 1); emit(); }, 3000);
+        },
         focusPet(id) { console.log("[mock] focus", id); listeners.focus.forEach((cb) => cb(id)); },
         onWorld(cb) { listeners.world.push(cb); },
         onDrag(cb) { listeners.drag.push(cb); },

@@ -219,7 +219,10 @@
     const arc = svgEl("circle", { class: "fg", cx: 11, cy: 11, r: 8, "stroke-dasharray": CTX_C, "stroke-dashoffset": CTX_C });
     ring.append(arc);
     const cost = el("span", "cost");
-    li.append(avw, txt, ring, cost);
+    const bye = Object.assign(el("button", "bye"), { textContent: "×" });
+    bye.setAttribute("aria-label", "下线");
+    bye.addEventListener("click", (e) => { e.stopPropagation(); bridge.closeSession(s.id); });
+    li.append(avw, txt, ring, cost, bye);
     li.addEventListener("click", () => bridge.focusPet(s.id));
     // A small copy of the same species and colors as the pet on the desktop.
     const sp = Pets.makeSpecies(s.type, s.colorIdx, s.root || s.id);

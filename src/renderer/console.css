@@ -145,7 +145,16 @@ body.mini .panel { display: none; }
 .win .list::-webkit-scrollbar-track { background: transparent; }
 .win .list::-webkit-scrollbar-thumb { background: var(--bar); border-radius: 3px; }
 .empty { color: var(--muted); padding: 18px 10px; text-align: center; }
-.row { display: grid; grid-template-columns: 34px 1fr 22px auto; gap: 8px; align-items: center; padding: 6px; border-radius: 10px; cursor: pointer; }
+.row { position: relative; display: grid; grid-template-columns: 34px 1fr 22px auto; gap: 8px; align-items: center; padding: 6px; border-radius: 10px; cursor: pointer; }
+/* Sends the pet away; shown in place of the cost while the row is hovered. */
+.bye {
+  position: absolute; right: 6px; top: 50%; transform: translateY(-50%); display: none; place-items: center;
+  width: 22px; height: 22px; border: none; border-radius: 6px; background: transparent;
+  color: var(--muted); font-size: 16px; line-height: 1; cursor: pointer;
+}
+.row:hover .bye { display: grid; }
+.row:hover .cost { visibility: hidden; }
+.bye:hover { background: var(--line); color: var(--ink); }
 .row:hover { background: var(--soft); }
 .row.st-alert { background: rgba(228, 87, 46, .1); }
 .avw { position: relative; width: 34px; height: 34px; }

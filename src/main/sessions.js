@@ -49,6 +49,9 @@ function toLab(hex) {
 const LABS = PALETTE.map(toLab);
 const COLOR_DIST = LABS.map((a) => LABS.map((b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])));
 
+// Events that mean a session is being used again; only these bring back a pet the user sent away.
+const WAKES = new Set(["SessionStart", "UserPromptSubmit", "PreToolUse"]);
+
 export class SessionStore extends EventEmitter {
   constructor({ detect, waitMs = 45000, log = () => {} }) {
     super();
@@ -58,6 +61,7 @@ export class SessionStore extends EventEmitter {
     this.dnd = false;
     this.sessions = new Map();
     this.waiters = new Map();
+    this.closed = new Map(); // sessionId -> when the user sent its pet away
     this.pendingEmit = false;
   }
 
@@ -123,6 +127,11 @@ export class SessionStore extends EventEmitter {
   }
 
   handle(ev) {
+    // A pet the user sent away stays away, even through the session's late events, until it is used again.
+    if (this.closed.has(ev.session_id)) {
+      if (!WAKES.has(ev.hook_event_name)) return;
+      this.closed.delete(ev.session_id);
+    }
     const s = this.ensure(ev);
     const name = ev.hook_event_name;
     this.log(`[hook] ${name} ${s.project} (${s.id.slice(0, 8)})`);
@@ -236,22 +245,39 @@ export class SessionStore extends EventEmitter {
         if (s.state === "bg" && !s.background.length) this.setState(s, "done");
         break;
       case "SessionEnd":
-        s.pending = null;
-        s.subagents.clear();
-        s.background = [];
-        s.crons = [];
-        this.setState(s, "leave");
-        setTimeout(() => {
-          if (s.state === "leave" && this.sessions.get(s.id) === s) {
-            this.sessions.delete(s.id);
-            this.changed();
-          }
-        }, 3000);
+        this.end(s);
         break;
       default:
         break;
     }
     this.changed();
+  }
+
+  // The pet waves goodbye and is removed a moment later.
+  end(s) {
+    s.pending = null;
+    s.subagents.clear();
+    s.background = [];
+    s.crons = [];
+    this.setState(s, "leave");
+    setTimeout(() => {
+      if (s.state === "leave" && this.sessions.get(s.id) === s) {
+        this.sessions.delete(s.id);
+        this.changed();
+      }
+    }, 3000);
+  }
+
+  // The user sends a pet away: a conversation they won't come back to. The Claude desktop app never
+  // ends its sessions, so without this the pet would sleep on screen for hours.
+  close(sessionId) {
+    const s = this.sessions.get(sessionId);
+    if (!s) return false;
+    for (const [id, w] of [...this.waiters]) if (w.s === s) this.resolve(id, null, "dismissed");
+    this.closed.set(sessionId, Date.now());
+    this.end(s);
+    this.changed();
+    return true;
   }
 
   // A question or plan the user answers in the agent's own window. Not held: the pet points there.
@@ -262,6 +288,7 @@ export class SessionStore extends EventEmitter {
 
   // Hold a PermissionRequest open until the user decides on the pet or we hand it back.
   permission(ev, ctl) {
+    this.closed.delete(ev.session_id);
     const s = this.ensure(ev);
     const choice = choiceOf(s.source, ev.tool_name, ev.tool_input);
     if (choice) {
@@ -371,6 +398,7 @@ export class SessionStore extends EventEmitter {
   sweep() {
     const now = Date.now();
     let dirty = false;
+    for (const [id, at] of this.closed) if (now - at > 24 * 3600_000) this.closed.delete(id);
     for (const s of this.sessions.values()) {
       const quiet = now - s.lastEventAt;
       if (quiet > 3 * 3600_000 && !this.hasWaiter(s)) {

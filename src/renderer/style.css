@@ -104,3 +104,4 @@ body.mock { background: #6E7F94; }
 #card .links { margin-top: 8px; display: flex; gap: 10px; }
 #card .link { border: none; background: transparent; color: #2B78AE; font: inherit; font-size: 12px; padding: 0; cursor: pointer; }
 #card .link:hover { text-decoration: underline; }
+#card .link.bye { margin-left: auto; color: #8A8C93; }

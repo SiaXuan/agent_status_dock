@@ -218,6 +218,10 @@ function wireIpc() {
     const h = hosts.get(sessionId);
     if (h) focusSession(h, h.session, { openExternal: (url) => shell.openExternal(url) });
   });
+  // Send a pet away by hand (from its card or its console row).
+  ipcMain.on("close-session", (e, sessionId) => {
+    if ((overlayOf(e) || isConsole(e)) && typeof sessionId === "string") store.close(sessionId);
+  });
   ipcMain.on("focus-pet", (e, sessionId) => {
     if (!isConsole(e) || typeof sessionId !== "string") return;
     const s = store.sessions.get(sessionId);
