@@ -942,7 +942,10 @@
         }
       },
       front(L, g) {
-        const S = g.S, H = g.hand, gm = this.geom(g), d = gm.dir;
+        const S = g.S, H = g.hand, gm = this.geom(g);
+        // The shovel is one rigid piece: the blade lines up with the handle running from the tip to the
+        // paw, so it only tilts when the handle does (the arm can't always reach where geom aimed it).
+        const hdx = H[0] - gm.tx, hdy = H[1] - gm.tipY, hm = Math.hypot(hdx, hdy) || 1, d = [hdx / hm, hdy / hm];
         const bx = gm.tx + d[0] * .4 * S, by = gm.tipY + d[1] * .4 * S;
         // Handle runs from the blade to the paw, with a grip bar at the top.
         stick(L, bx, by, H[0], H[1], Math.max(1.6, S * .08), PROP.woodD);
