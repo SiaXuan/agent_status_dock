@@ -1,7 +1,7 @@
 // One overlay per display. Each overlay simulates the pets that main assigned to its display:
 // they roam (the right half of the primary display by default, or around the spot you threw them to),
 // sleep in the nest, run to the cursor when they need approval, and can be dragged and thrown,
-// including onto another display.
+// including onto another display. With "line up" on, they stand in a column along the right edge instead.
 (function () {
   "use strict";
   const Pets = window.Pets;
@@ -157,6 +157,38 @@
     for (const c of candidates) if (!blocked(c.x, c.y, 90)) return c;
     return candidates[1];
   }
+  // Lined up (menu option): every pet on this display gets a fixed slot in a column along the right
+  // edge, top to bottom, skipping the console; when one column is full the next starts to its left.
+  // Order is by session start, except that a pet dropped elsewhere in the line takes the slot it landed on.
+  const SLOT_H = 112, SLOT_W = 100, EDGE = 84;
+  let lineup = []; // pet ids in slot order
+  function lineupSlots(n) {
+    const b = screenBounds(), slots = [];
+    let top = null; // later columns start level with the first, so they form rows even past the console
+    for (let x = W - EDGE; slots.length < n && x >= b.x0; x -= SLOT_W) {
+      for (let y = top == null ? b.y0 + 15 : top; y <= b.y1 && slots.length < n; ) {
+        if (blocked(x, y)) y += 6;
+        else { if (top == null) top = y; slots.push({ x, y }); y += SLOT_H; }
+      }
+    }
+    while (slots.length < n) slots.push(slots[slots.length - 1] || { x: W - EDGE, y: b.y1 });
+    return slots;
+  }
+  function lineupSpots() {
+    const here = [...pets.values()].filter((p) => !p.gone);
+    const ids = new Set(here.map((p) => p.id));
+    lineup = lineup.filter((id) => ids.has(id));
+    for (const p of here.sort((a, b) => (a.s.createdAt || 0) - (b.s.createdAt || 0))) if (!lineup.includes(p.id)) lineup.push(p.id);
+    const slots = lineupSlots(lineup.length);
+    return new Map(lineup.map((id, i) => [id, slots[i]]));
+  }
+  function joinLineAt(id, x, y) {
+    const slots = lineupSlots(lineup.length);
+    let best = 0;
+    slots.forEach((c, i) => { if (Math.hypot(c.x - x, c.y - y) < Math.hypot(slots[best].x - x, slots[best].y - y)) best = i; });
+    lineup = lineup.filter((k) => k !== id);
+    lineup.splice(best, 0, id);
+  }
   // Busy pets mostly stay put and show their work; idle ones stroll more.
   function pauseFor(state) {
     if (state === "busy") return 12 + Math.random() * 14;
@@ -192,6 +224,7 @@
       let p = pets.get(s.id);
       if (!p) {
         p = makePet(s);
+        pets.set(s.id, p);
         const a = arrivals.get(s.id);
         const home = localHome(s);
         p.home = home;
@@ -199,12 +232,11 @@
           applyArrival(p, a);
           arrivals.delete(s.id);
         } else {
-          const spot = home || randomSpot(p);
+          const spot = (settings.align && lineupSpots().get(s.id)) || home || randomSpot(p);
           p.inst.x = spot.x;
           p.inst.gy = spot.y;
           p.target = spot;
         }
-        pets.set(s.id, p);
       }
       p.s = s;
       p.gone = false;
@@ -278,6 +310,7 @@
       p.home = spot;
       p.target = spot;
       p.nextMove = T + 3;
+      if (settings.align) joinLineAt(p.id, I.x, I.gy);
       for (let i = 0; i < 6; i++) parts.emit("dust", I.x + (Math.random() - 0.5) * 40, I.gy, (Math.random() - 0.5) * 80, -20, 0.5, { r: 2.5, grow: 8 });
       bridge.petLanded(p.id, spot.x + world.origin.x, spot.y + world.origin.y);
     }
@@ -294,6 +327,7 @@
 
     const all = [...pets.values()];
     const nest = nestSpot();
+    const spots = settings.align ? lineupSpots() : null;
     const sleepers = all.filter((p) => !p.gone && !p.home && isSleepy(p.s) && world.primary).sort((a, b) => a.order - b.order);
 
     // Approvals and questions block the agent until you act. The earliest comes to the cursor; the rest queue beside it.
@@ -335,6 +369,11 @@
           tx = clamp(alertAnchor.x + qi * 74, 60, W - 60);
           ty = alertAnchor.y;
           speed = RUN_SPEED;
+        } else if (spots && spots.has(p.id)) {
+          const spot = spots.get(p.id);
+          tx = spot.x;
+          ty = spot.y;
+          speed = TRAVEL_SPEED;
         } else if (isSleepy(s) && !p.home && world.primary) {
           tx = nest.x - sleepers.indexOf(p) * 92;
           ty = nest.y;
@@ -655,7 +694,12 @@
   if (bridge.onWorld) bridge.onWorld((w) => { world = w; });
   bridge.onState(sync);
   bridge.onCursor((p) => { cursor = p; });
-  bridge.onSettings((s) => { settings = Object.assign({}, settings, s); });
+  bridge.onSettings((s) => {
+    const wasLined = settings.align;
+    settings = Object.assign({}, settings, s);
+    // Out of the line, each pet picks a fresh spot in its own area rather than walking back to an old one.
+    if (wasLined && !settings.align) for (const p of pets.values()) { p.target = null; p.nextMove = null; }
+  });
   if (bridge.onAvoid) bridge.onAvoid((rect) => { avoid = rect; });
   if (bridge.onDrag) bridge.onDrag((d) => {
     drag = d;
@@ -668,6 +712,7 @@
   });
   if (bridge.onResetHomes) bridge.onResetHomes(() => {
     for (const p of pets.values()) { p.home = null; p.target = null; }
+    lineup = [];
   });
   if (bridge.onFocusPet) bridge.onFocusPet((id) => {
     const p = pets.get(id);

@@ -113,7 +113,7 @@
         ready() {
           setTimeout(() => {
             listeners.world.forEach((cb) => cb({ displayId: 1, primary: true, origin: { x: 0, y: 0 }, displays: [{ id: 1, x: 0, y: 0, w: window.innerWidth, h: window.innerHeight }] }));
-            listeners.settings.forEach((cb) => cb({ consoleMode }));
+            listeners.settings.forEach((cb) => cb({ consoleMode, align: /[?&]align\b/.test(location.search) }));
             emit();
             listeners.usage.forEach((cb) => cb(usage));
             // Pretend the console sits in the top-right corner, like its default spot.

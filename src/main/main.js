@@ -43,7 +43,7 @@ let cursorDisplaySince = 0;
 let consoleDragOrigin = null;
 let saveTimer = null;
 let trayTimer = null;
-const settings = { dnd: false, hidden: false, consoleMode: "full" };
+const settings = { dnd: false, hidden: false, consoleMode: "full", align: false };
 let openAtLogin = false;
 let trayError = ""; // shown on the tray when the hook server can't start
 const hookState = { claude: false, codex: false }; // whether each agent's global settings carry our hooks
@@ -103,6 +103,7 @@ function init() {
     openAtLogin = app.getLoginItemSettings().openAtLogin;
   }
   homes = ui.homes && typeof ui.homes === "object" ? ui.homes : {};
+  settings.align = ui.align === true;
   // The console never starts fully hidden, so it can't get lost; at most it comes back as the pill.
   settings.consoleMode = ui.consoleMode === "full" ? "full" : ui.consoleMode === "mini" || ui.consoleMode === "hidden" ? "mini" : "full";
 
@@ -726,6 +727,16 @@ function refreshTray() {
           if (settings.hidden) o.win.hide();
           else o.win.showInactive();
         }
+      },
+    },
+    {
+      label: "靠右排队",
+      type: "checkbox",
+      checked: settings.align,
+      click: (item) => {
+        settings.align = item.checked;
+        saveUi({ align: settings.align });
+        for (const o of overlays.values()) send(o.win, "settings", settings);
       },
     },
     { label: "桌宠回到默认位置", click: resetHomes },
