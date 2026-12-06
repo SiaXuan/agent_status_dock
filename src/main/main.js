@@ -33,6 +33,7 @@ let server = null;
 let quitting = false;
 let ui = {};
 let homes = {}; // project root -> { displayId, gx, gy }: where the user last dropped that project's pet
+const liveHomes = new Map(); // sessionId -> { displayId, gx, gy } or null: where that session's pet lives now
 const assign = new Map(); // sessionId -> displayId the pet is on right now
 const alertAway = new Map(); // sessionId -> displayId it left to come to the cursor
 const hosts = new Map(); // sessionId -> { path, name } of the app the session runs in, or null if unknown
@@ -261,6 +262,7 @@ function wireIpc() {
     const point = { x: Math.round(num(msg.gx)), y: Math.round(num(msg.gy)) };
     const d = screen.getDisplayNearestPoint(point);
     homes[s.root || s.id] = { displayId: d.id, gx: point.x, gy: point.y };
+    liveHomes.set(s.id, homes[s.root || s.id]);
     if (!alertAway.has(s.id)) assign.set(s.id, d.id);
     saveUi({ homes });
     broadcastState();
@@ -356,16 +358,31 @@ function send(win, channel, data) {
 function displayFor(s) {
   const a = assign.get(s.id);
   if (a != null && overlays.has(a)) return a;
-  const h = homes[s.root || s.id];
+  const h = homeOf(s);
   const d = h && overlays.has(h.displayId) ? h.displayId : primaryId;
   assign.set(s.id, d);
   return d;
 }
 
+// Each pet has its own spot. A new session starts at the spot saved for its project, unless another live
+// session of that project already stands there: two sessions in one repo must not share (and stack on)
+// one spot, and dropping one of them must not pull the other along.
+function homeOf(s) {
+  if (!liveHomes.has(s.id)) {
+    const key = s.root || s.id;
+    const h = homes[key];
+    const same = (o) => o && h && o.displayId === h.displayId && o.gx === h.gx && o.gy === h.gy;
+    const taken = h && [...store.sessions.values()].some((o) => o.id !== s.id && (o.root || o.id) === key && same(liveHomes.get(o.id)));
+    liveHomes.set(s.id, h && !taken ? h : null);
+  }
+  return liveHomes.get(s.id);
+}
+
 function snapshot() {
+  for (const id of liveHomes.keys()) if (!store.sessions.has(id)) liveHomes.delete(id);
   return store.snapshot().map((s) => {
     const display = displayFor(s);
-    const h = homes[s.root || s.id];
+    const h = homeOf(s);
     // How full the session's context window is (0..1), so the pet's belly can grow with it.
     const u = usage && usage.latest && usage.latest.sessions[s.id];
     const ctx = u ? Math.min(1, u.context / (u.window || 1_000_000)) : null;
@@ -457,6 +474,7 @@ function pollCursor() {
 
 function resetHomes() {
   homes = {};
+  liveHomes.clear();
   assign.clear();
   alertAway.clear();
   saveUi({ homes });
