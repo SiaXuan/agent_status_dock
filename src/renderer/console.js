@@ -345,7 +345,7 @@
       r.ctx.setTransform(1, 0, 0, 1, 0, 0);
       r.ctx.clearRect(0, 0, r.canvas.width, r.canvas.height);
       const st = s.state === "spawn" || s.state === "leave" ? "idle" : s.state;
-      Pets.renderCreature(r.ctx, r.inst, T, dt, { st, bubble: null, stT: (Date.now() - s.stateSince) / 1000, sid: s.state + ":" + s.stateSince, cursor: null, pr, parts: NO_PARTICLES, noBubbles: true, noProps: true });
+      Pets.renderCreature(r.ctx, r.inst, T, dt, { st, bubble: null, stT: (Date.now() - s.stateSince) / 1000, sid: s.state + ":" + s.stateSince, cursor: null, pr, parts: NO_PARTICLES, noBubbles: true, noProps: true, noTag: true });
     }
   }
 

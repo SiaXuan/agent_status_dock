@@ -513,6 +513,7 @@
     if (I.D && I.D.canvas.width === w && I.D.canvas.height === h) return;
     const mk = () => { const c = document.createElement("canvas"); c.width = w; c.height = h; return c.getContext("2d"); };
     I.D = mk();
+    I.DB = mk();
   }
   function beginDecal(D, I) { D.setTransform(1, 0, 0, 1, 0, 0); D.clearRect(0, 0, D.canvas.width, D.canvas.height); D.setTransform(I.pr, 0, 0, I.pr, (I.LW / 2) * I.pr, (I.LH - 8) * I.pr); }
   // front: only the half now facing the viewer (the rest is hidden behind the body anyway).
@@ -1322,6 +1323,184 @@
     X.restore();
   }
 
+  // ---------- name tags ----------
+  // Every pet wears what kind of project it works on, so they can be told apart at a glance. Each
+  // species wears it its own way: a sign held up on a stick, a bib, a headband, a sash, an ID badge on
+  // a lanyard, a sticky note or a pinned nameplate.
+  // They turn with the pet like everything else on it: a point at angle th round the body (0 = front
+  // centre) shows at x = R*sin(th + yaw) and is in front of the body while cos(th + yaw) > 0. Painted
+  // parts (the band, the lanyard) go into the front and back decals; the card, the knot and the sign
+  // stick out, so they are drawn as objects in front of or behind the body.
+  const TAG_TEXT = { fe: "Frontend", be: "Backend", da: "Data", ops: "Infra", mo: "Client", doc: "Docs", misc: "Other" };
+  const TAG_KIND = { fe: "sign", be: "bib", da: "band", ops: "sash", mo: "badge", doc: "note", misc: "plate" };
+  // Kinds painted on the body that also go round the back (the rest only show from the front).
+  const TAG_BACK = new Set(["band", "badge", "bib", "sash"]);
+  const LANYARD = "#3A5A8C", SIGN_ARM = 2.45, CARDBOARD = "#D9BE8F", BIB_TRIM = "#E4572E", GOLD = "#C9A227";
+  const SASH = "#F2C14E", SASH_D = "#C99A2E", NOTE = "#FFE27A", NOTE_D = "#E9C451";
+  // The knot sits behind the head, a little toward the side the pet doesn't work on.
+  const knotAngle = (sp) => Math.PI + sp.side * 1.15;
+  function tagSize(S) { return Math.max(8, Math.round(S * .56) / 2); }
+  function tagFont(L, S) {
+    const fs = tagSize(S);
+    L.font = `700 ${fs}px -apple-system, "Segoe UI", "Helvetica Neue", sans-serif`;
+    L.textAlign = "center"; L.textBaseline = "middle";
+    return fs;
+  }
+  // Half the body's width at height y (body coordinates).
+  function halfWidthAt(sp, S, cy, y) {
+    const a = sp.sh.a * S, b = sp.sh.b * S, v = Math.min(.98, Math.abs(y - cy) / b);
+    return a * Math.pow(1 - Math.pow(v, sp.sh.n), 1 / sp.sh.n);
+  }
+
+  // Badge: a lanyard round the neck (the body's sides just under the mouth) and a card on the belly.
+  function badgeGeom(sp, S, cy) {
+    const fg = faceGeom(sp, S, cy), ny = fg.my + S * .16;
+    return { ny, nx: halfWidthAt(sp, S, cy, ny) * .92, clipY: ny + S * .1 };
+  }
+  // back: the strap running behind the neck instead of the two cords down to the card.
+  // wrap: drawn into a decal, which is wrapped round the body as a cylinder as wide as its widest
+  // point, so paint runs out to the decal's edge (the body outline crops it later). Drawn flat, it is
+  // cropped to the outline here.
+  function drawLanyard(L, sp, S, cy, back, wrap) {
+    const { ny, nx, clipY } = badgeGeom(sp, S, cy), E = wrap ? sp.sh.a * S * 1.6 : nx * 1.1;
+    L.save(); if (!wrap) { bodyPath(L, sp, S, cy); L.clip(); }
+    L.strokeStyle = LANYARD; L.lineWidth = Math.max(1, S * .05); L.lineCap = "round";
+    L.beginPath();
+    if (back) { L.moveTo(-E, ny); L.quadraticCurveTo(0, ny + S * .1, E, ny); }
+    else for (const sd of [-1, 1]) { L.moveTo(sd * E, ny); L.lineTo(sd * nx, ny); L.quadraticCurveTo(sd * nx * .45, clipY - S * .04, sd * S * .05, clipY); }
+    L.stroke(); L.restore();
+  }
+  // The card hangs flat in front of the belly; turning slides it over (shift) and narrows it (squash).
+  function drawCard(L, sp, S, cy, text, swing, shift, squash) {
+    const { clipY } = badgeGeom(sp, S, cy), fs = tagFont(L, S);
+    const w = Math.max(S * .75, L.measureText(text).width + S * .26), h = fs + S * .24, y0 = S * .06, r = S * .07;
+    L.save(); L.translate(shift, clipY); L.rotate(swing); L.scale(squash, 1);
+    L.fillStyle = PAPER; rrect(L, -w / 2, y0, w, h, r); L.fill();
+    L.save(); rrect(L, -w / 2, y0, w, h, r); L.clip(); L.fillStyle = LANYARD; L.fillRect(-w / 2, y0, w, S * .1); L.restore();
+    L.strokeStyle = "rgba(30,36,51,.3)"; L.lineWidth = Math.max(.8, S * .025); rrect(L, -w / 2, y0, w, h, r); L.stroke();
+    L.fillStyle = "#8C99A4"; L.fillRect(-S * .06, -S * .01, S * .12, S * .11);
+    if (squash > .3) { L.fillStyle = INK; L.fillText(text, 0, y0 + S * .1 + (h - S * .1) / 2 + .5); }
+    L.restore();
+  }
+
+  // Headband: a cloth band round the forehead above the brows, knotted at the back.
+  function bandGeom(sp, S, cy) {
+    const b = sp.sh.b * S, fg = faceGeom(sp, S, cy), h = tagSize(S) + S * .1;
+    return { h, bow: S * .06, yc: Math.max(fg.ey - S * .38 - h / 2, cy - b * .86 + h / 2) };
+  }
+  // The half of the band facing out of this decal (or the flat front view); text only on the front.
+  // wrap: as for the lanyard. The head is narrower than the body, so a band cropped to the head's
+  // outline would stop short of the sides once wrapped.
+  function drawBand(L, sp, S, cy, text, wrap) {
+    const E = sp.sh.a * S * (wrap ? 1.6 : 1.1), { h, bow, yc } = bandGeom(sp, S, cy);
+    const band = () => {
+      L.beginPath();
+      L.moveTo(-E, yc - h / 2); L.quadraticCurveTo(0, yc - h / 2 + bow * 2, E, yc - h / 2);
+      L.lineTo(E, yc + h / 2); L.quadraticCurveTo(0, yc + h / 2 + bow * 2, -E, yc + h / 2); L.closePath();
+    };
+    L.save(); if (!wrap) { bodyPath(L, sp, S, cy); L.clip(); }
+    L.fillStyle = PAPER; band(); L.fill();
+    L.strokeStyle = "rgba(30,36,51,.22)"; L.lineWidth = Math.max(.8, S * .03); band(); L.stroke();
+    if (text) { tagFont(L, S); L.fillStyle = INK; L.fillText(text, 0, yc + bow + .5); }
+    L.restore();
+  }
+  // The knot at angle th round the head, its two tails hanging out and down.
+  function drawKnot(L, sp, S, cy, th) {
+    const { h, yc } = bandGeom(sp, S, cy), sn = Math.sin(th), out = sn >= 0 ? 1 : -1;
+    const kx = sn * halfWidthAt(sp, S, cy, yc), reach = S * .42 * Math.max(.2, Math.abs(sn));
+    L.fillStyle = PAPER; L.strokeStyle = "rgba(30,36,51,.22)"; L.lineWidth = Math.max(.8, S * .03); L.lineJoin = "round";
+    for (const [k, dy, spread] of [[1, -.1, -.08], [.85, .26, .08]]) {
+      const tx = kx + out * reach * k + spread * S * (1 - Math.abs(sn)), ty = yc + S * dy + S * .18 * (1 - Math.abs(sn));
+      L.beginPath(); L.moveTo(kx, yc - h * .3); L.lineTo(tx, ty - S * .07); L.lineTo(tx - out * S * .03, ty + S * .08); L.lineTo(kx, yc + h * .3); L.closePath(); L.fill(); L.stroke();
+    }
+    L.beginPath(); L.arc(kx, yc, S * .07, 0, 7); L.fill(); L.stroke();
+  }
+
+  // Bib: tied round the neck just under the mouth, hanging over the belly.
+  function drawBib(L, sp, S, cy, text, wrap, back) {
+    const fg = faceGeom(sp, S, cy), b = sp.sh.b * S, ny = fg.my + S * .2, E = sp.sh.a * S * (wrap ? 1.6 : 1.1);
+    L.save(); if (!wrap) { bodyPath(L, sp, S, cy); L.clip(); }
+    L.strokeStyle = BIB_TRIM; L.lineWidth = Math.max(1.2, S * .06); L.lineCap = "round";
+    L.beginPath(); L.moveTo(-E, ny); if (back) L.quadraticCurveTo(0, ny + S * .08, E, ny); else L.lineTo(E, ny); L.stroke();
+    if (!back) {
+      const fs = tagFont(L, S), bot = Math.min(cy + b * .97, ny + S * .72);
+      const w = Math.min(halfWidthAt(sp, S, cy, ny + S * .2) * 1.7, Math.max(S * 1.05, L.measureText(text).width + S * .4)), r = Math.min(w / 2, (bot - ny) * .8);
+      const bib = () => { L.beginPath(); L.moveTo(-w / 2, ny); L.lineTo(w / 2, ny); L.arcTo(w / 2, bot, 0, bot, r); L.arcTo(-w / 2, bot, -w / 2, ny, r); L.closePath(); };
+      L.fillStyle = PAPER; bib(); L.fill();
+      L.lineWidth = Math.max(1, S * .05); bib(); L.stroke();
+      L.save(); bib(); L.clip(); L.setLineDash([S * .06, S * .05]); L.lineWidth = Math.max(.7, S * .025); L.translate(0, ny); L.scale(.82, .8); L.translate(0, -ny); bib(); L.stroke(); L.restore();
+      L.fillStyle = INK; L.fillText(text, 0, (ny + bot) / 2 + S * .03);
+    }
+    L.restore();
+  }
+  // Sash: a ring round the lower body, tipped up toward the side the pet works on. It is drawn as a
+  // curve sampled by angle round the body, so the front and back halves meet at the sides.
+  function drawSash(L, sp, S, cy, text, wrap, back) {
+    const R = sp.sh.a * S, b = sp.sh.b * S, h = tagSize(S) + S * .14, yMid = cy + b * .55, A = S * .32 * sp.side;
+    const ph = wrap ? HALF_PI + WRAP_EXT : HALF_PI, N = 24, top = [], bot = [];
+    for (let i = 0; i <= N; i++) {
+      const p = -ph + 2 * ph * i / N, x = R * (wrap ? wrapX(p) : Math.sin(p)), y = yMid - A * Math.sin(back ? Math.PI + p : p);
+      top.push([x, y - h / 2]); bot.push([x, y + h / 2]);
+    }
+    L.save(); if (!wrap) { bodyPath(L, sp, S, cy); L.clip(); }
+    L.beginPath(); top.forEach((q, i) => (i ? L.lineTo(q[0], q[1]) : L.moveTo(q[0], q[1]))); for (let i = N; i >= 0; i--) L.lineTo(bot[i][0], bot[i][1]); L.closePath();
+    L.fillStyle = SASH; L.fill();
+    L.strokeStyle = SASH_D; L.lineWidth = Math.max(.8, S * .035);
+    for (const edge of [top, bot]) { L.beginPath(); edge.forEach((q, i) => (i ? L.lineTo(q[0], q[1]) : L.moveTo(q[0], q[1]))); L.stroke(); }
+    if (!back && text) { tagFont(L, S); L.save(); L.translate(0, yMid); L.rotate(Math.atan2(-A, R)); L.fillStyle = INK; L.fillText(text, 0, .5); L.restore(); }
+    L.restore();
+  }
+  // Nameplate: a small white plate in a gold frame, pinned on the chest a little off centre.
+  function drawPlate(L, sp, S, cy, text, wrap) {
+    const fg = faceGeom(sp, S, cy), fs = tagFont(L, S), w = L.measureText(text).width + S * .34, h = fs + S * .18;
+    const x = -sp.side * sp.sh.a * S * .2, y = fg.my + S * .3 + h / 2;
+    L.save(); if (!wrap) { bodyPath(L, sp, S, cy); L.clip(); }
+    L.fillStyle = PAPER; rrect(L, x - w / 2, y - h / 2, w, h, S * .06); L.fill();
+    L.strokeStyle = GOLD; L.lineWidth = Math.max(1, S * .055); rrect(L, x - w / 2, y - h / 2, w, h, S * .06); L.stroke();
+    L.fillStyle = INK; L.fillText(text, x, y + .5);
+    L.restore();
+  }
+  // Sticky note: a yellow square slapped on the lower body at a slant, one corner folded up.
+  function drawSticky(L, sp, S, cy, text, wrap) {
+    const b = sp.sh.b * S, fs = tagFont(L, S), w = Math.max(S * .75, L.measureText(text).width + S * .26), h = Math.max(S * .62, fs + S * .3), f = S * .16;
+    L.save(); if (!wrap) { bodyPath(L, sp, S, cy); L.clip(); }
+    L.translate(-sp.side * sp.sh.a * S * .22, cy + b * .62); L.rotate(-.12 * sp.side);
+    L.beginPath(); L.moveTo(-w / 2, -h / 2); L.lineTo(w / 2, -h / 2); L.lineTo(w / 2, h / 2 - f); L.lineTo(w / 2 - f, h / 2); L.lineTo(-w / 2, h / 2); L.closePath();
+    L.fillStyle = NOTE; L.fill(); L.strokeStyle = NOTE_D; L.lineWidth = Math.max(.8, S * .03); L.stroke();
+    L.beginPath(); L.moveTo(w / 2, h / 2 - f); L.lineTo(w / 2 - f, h / 2 - f); L.lineTo(w / 2 - f, h / 2); L.closePath(); L.fillStyle = NOTE_D; L.fill();
+    L.fillStyle = INK; L.fillText(text, -f * .15, -f * .2);
+    L.restore();
+  }
+  // What a tag paints on the body: the front (with the text) or the back. wrap: into a decal.
+  function paintTag(L, kind, sp, S, cy, text, wrap, back) {
+    if (kind === "band") drawBand(L, sp, S, cy, back ? null : text, wrap);
+    else if (kind === "badge") drawLanyard(L, sp, S, cy, back, wrap);
+    else if (kind === "bib") drawBib(L, sp, S, cy, text, wrap, back);
+    else if (kind === "sash") drawSash(L, sp, S, cy, text, wrap, back);
+    else if (kind === "plate" && !back) drawPlate(L, sp, S, cy, text, wrap);
+    else if (kind === "note" && !back) drawSticky(L, sp, S, cy, text, wrap);
+  }
+
+  // A sign on a stick, (x, y) being the bottom of the stick: the paw holding it, or the ground it is
+  // stuck in. face is the cosine of the angle between the board and the viewer: below 0 we see its back,
+  // near 0 it is edge-on.
+  function drawSign(L, x, y, S, text, lean, alpha, len, paw, face) {
+    if (alpha <= .01) return;
+    L.save(); L.globalAlpha *= alpha; L.translate(x, y); L.rotate(lean);
+    const fs = tagFont(L, S), w = Math.max(S * .9, L.measureText(text).width + S * .36), h = fs + S * .32;
+    const sw = Math.max(1.6, S * .08), back = face < 0;
+    stick(L, 0, paw ? S * .1 : 0, 0, -len, sw, PROP.woodD);
+    L.save(); L.scale(Math.max(.06, Math.abs(face)), 1);
+    L.fillStyle = back ? CARDBOARD : PAPER; rrect(L, -w / 2, -len - h, w, h, S * .07); L.fill();
+    L.strokeStyle = PROP.woodD; L.lineWidth = Math.max(1, S * .05); rrect(L, -w / 2, -len - h, w, h, S * .07); L.stroke();
+    if (!back && face > .3) { L.fillStyle = INK; L.fillText(text, 0, -len - h / 2 + .5); }
+    L.restore();
+    // From behind, the stick runs up the back of the board it is nailed to.
+    if (back) stick(L, 0, -len, 0, -len - h * .82, sw, PROP.woodD);
+    if (paw) { L.fillStyle = paw; L.beginPath(); L.arc(0, 0, S * .1, 0, 7); L.fill(); }
+    L.restore();
+  }
+
   // Hula hoop round the waist: the back half is drawn behind the body, the front half in front.
   function drawHoop(L, sp, S, cy, w, half, fat) {
     const rx = sp.sh.a * S * (1.2 + .12 * fat), y = cy + sp.sh.b * S * .3, ry = S * .2;
@@ -1440,6 +1619,11 @@
       };
       scene.pose(P, g);
     }
+    // Name tag. A sign holder keeps the sign up in its free hand; asleep, fainted, or with both hands
+    // full, it sticks the sign in the ground beside it instead.
+    const tag = hop || env.noTag ? null : TAG_KIND[sp.key];
+    const signUp = tag === "sign" && !!sp.arms && !P.zz && !P.hold && !P.akimbo && !hole && Math.max(P.fall || 0, I.fall) < .3;
+    if (signUp) P.arms[sp.side > 0 ? 0 : 1] = SIGN_ARM;
     // When the activity or state changes, ease from the last pose for a moment instead of snapping.
     const poseKey = st + "|" + (I.act || "");
     if (I.poseKey !== poseKey) {
@@ -1542,6 +1726,22 @@
     if (propScene && propScene.back) propLayer((C) => propScene.back(C, propG));
 
     const yaw = I.yaw, turned = Math.abs(Math.sin(yaw)) > .015 || Math.cos(yaw) < 0;
+    // The badge swings back as the pet walks and sways a little on its own.
+    const badgeSwing = Math.max(-.5, Math.min(.5, -I.vx * .003)) + Math.sin(t * 1.9) * .03;
+    // The sign turns with the pet (from behind we see the back of the board) and goes behind the body
+    // when the hand holding it is on the far side.
+    let drawSigns = null;
+    if (tag === "sign" && !hole) {
+      const want = signUp ? 1 : 0;
+      I.signA = I.signA === undefined ? want : I.signA + (want - I.signA) * Math.min(1, dt * 8);
+      const text = TAG_TEXT[sp.key], hand = Bm.transformPoint(new DOMPoint(...handAt(sp, I, S, cy, sp.side > 0 ? 0 : 1)));
+      const lean = Math.sin(t * 1.6) * .05 - Math.max(-.3, Math.min(.3, I.vx * .002));
+      drawSigns = () => {
+        drawSign(L, hand.x, hand.y, S, text, lean, I.signA, S * .8, c.b, Math.cos(yaw));
+        drawSign(L, GX + sp.side * (a * S + S * .7), LGY, S, text, 0, 1 - I.signA, S * 1.05, null, 1);
+      };
+      if (sp.side * Math.sin(yaw) < -.2) { drawSigns(); drawSigns = null; }
+    }
 
     L.save();
     L.setTransform(new DOMMatrix([pr, 0, 0, pr, 0, 0]).multiplySelf(Bm));
@@ -1552,6 +1752,7 @@
     if (P.hoop !== undefined && !hop) drawHoop(L, sp, S, cy, P.hoop, "back", fat);
     L.save(); L.translate(0, cy); L.rotate(I.roll); L.translate(0, -cy);
     drawTop(L, sp, I, S, cy, t, mode, lx, ly, st, yaw, P);
+    if (tag === "band" && Math.cos(knotAngle(sp) + yaw) < 0) drawKnot(L, sp, S, cy, knotAngle(sp) + yaw);
     if (sp.skin === "spiky") drawSpikes(L, sp, S, cy, 1.2 * (1 + pf * 1.5), t, P.quiver);
     else if (pf > .05 && sp.skin !== "shaggy") drawSpikes(L, sp, S, cy, pf, t, 0);
     if (sp.skin === "shaggy") drawShag(L, sp, S, cy, pf, t, P.shake, false, 0);
@@ -1567,11 +1768,21 @@
       drawSkin(I.D, sp, S, cy, fat);
       drawFace(I.D, sp, S, cy, P, mode, lx, ly, t);
       if (sp.skin === "shaggy") drawShag(I.D, sp, S, cy, pf, t, P.shake, true, I.fringe);
+      if (tag && tag !== "sign") paintTag(I.D, tag, sp, S, cy, TAG_TEXT[sp.key], true, false);
       L.save(); bodyPath(L, sp, S, cy); L.clip(); wrapDecal(L, I.D, I, a * S, yaw, true); L.restore();
+      // The back of the body only carries what goes round it: the band, the sash, or a strap behind the neck.
+      if (TAG_BACK.has(tag)) {
+        beginDecal(I.DB, I);
+        paintTag(I.DB, tag, sp, S, cy, TAG_TEXT[sp.key], true, true);
+        L.save(); bodyPath(L, sp, S, cy); L.clip(); wrapDecal(L, I.DB, I, a * S, yaw + Math.PI, true); L.restore();
+      }
     } else {
       drawFace(L, sp, S, cy, P, mode, lx, ly, t);
       if (sp.skin === "shaggy") drawShag(L, sp, S, cy, pf, t, P.shake, true, I.fringe);
+      if (tag && tag !== "sign") paintTag(L, tag, sp, S, cy, TAG_TEXT[sp.key], false, false);
     }
+    if (tag === "badge" && Math.cos(yaw) > 0) drawCard(L, sp, S, cy, TAG_TEXT[sp.key], badgeSwing, a * S * Math.sin(yaw), Math.max(.06, Math.cos(yaw)));
+    if (tag === "band" && Math.cos(knotAngle(sp) + yaw) >= 0) drawKnot(L, sp, S, cy, knotAngle(sp) + yaw);
     if (P.food > 0) { drawFood(L, S, 0, fg.my + S * .22, P.food); if (P.hold && !hop) drawHold(L, sp, S, cy, fg.my + S * .22, foodR(S, P.food)); }
     if (P.wipe && !hop) drawWipe(L, sp, S, cy, fg.ey, I.actT || 0);
     const M = L.getTransform(), hp = M.transformPoint(new DOMPoint(0, cy - b * S)), mp = M.transformPoint(new DOMPoint(0, fg.my));
@@ -1579,6 +1790,7 @@
     if (P.hoop !== undefined && !hop) drawHoop(L, sp, S, cy, P.hoop, "front", fat);
     L.restore();
     if (propScene && propScene.front) propLayer((C) => propScene.front(C, propG));
+    if (drawSigns) drawSigns();
     // Paper grain over the whole layer, pet and props alike. It is fixed to the layer, so nothing shimmers.
     L.save(); L.setTransform(pr, 0, 0, pr, 0, 0); L.globalCompositeOperation = "destination-out"; L.globalAlpha = .45; L.fillStyle = I.grain; L.fillRect(0, 0, I.LW, I.LH); L.restore();
 

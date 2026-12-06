@@ -44,7 +44,7 @@
   for (let T = 0; T <= at; T += dt) {
     tile();
     ctx.setTransform(pr, 0, 0, pr, 0, 0);
-    Pets.renderCreature(ctx, inst, T, dt, { st: "idle", bubble: "idle", stT: T, sid: "icon", cursor: null, pr, parts, mood, noBubbles: true });
+    Pets.renderCreature(ctx, inst, T, dt, { st: "idle", bubble: "idle", stT: T, sid: "icon", cursor: null, pr, parts, mood, noBubbles: true, noTag: true });
   }
   document.title = "done";
 })();
