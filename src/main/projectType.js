@@ -16,6 +16,10 @@ const APP_DEPS = [
 ];
 const DATA_RE = /\b(torch|tensorflow|pandas|numpy|scikit-learn|sklearn|jax|transformers|polars|xgboost|lightgbm)\b/i;
 const PY_BE_RE = /\b(fastapi|django|flask|starlette|sqlalchemy)\b/i;
+// When a repo's top level shows nothing, its folders are looked at instead (see byFolders).
+const FOLDER_DEPTH = 2;
+const MAX_FOLDERS = 40;
+const SKIP_FOLDERS = new Set(["node_modules", "vendor", "dist", "build", "out", "target", "bin", "obj", "venv", "env", "__pycache__", "Pods", "DerivedData"]);
 
 const cache = new Map();
 
@@ -48,16 +52,36 @@ function findRoot(cwd) {
   return cwd;
 }
 
-function classify(root) {
+// A repo whose top level is only folders (a course repo with one folder per assignment, a monorepo
+// without a root manifest) says nothing about itself; its folders do. Take the type most of them have,
+// looking up to `depth` levels down. Ties go to the type listed first in PROJECT_TYPES.
+function byFolders(root, dirents, depth) {
+  const folders = dirents
+    .filter((d) => d.isDirectory() && !d.name.startsWith(".") && !SKIP_FOLDERS.has(d.name))
+    .map((d) => d.name)
+    .sort()
+    .slice(0, MAX_FOLDERS);
+  const votes = {};
+  for (const name of folders) {
+    const type = classify(path.join(root, name), depth - 1);
+    if (type !== "misc") votes[type] = (votes[type] || 0) + 1;
+  }
+  let best = "misc";
+  for (const type of PROJECT_TYPES) if ((votes[type] || 0) > (votes[best] || 0)) best = type;
+  return best;
+}
+
+function classify(root, depth = 0) {
   const override = readJson(path.join(root, ".agent-board.json"));
   if (override && PROJECT_TYPES.includes(override.type)) return override.type;
 
-  let entries = [];
+  let dirents = [];
   try {
-    entries = fs.readdirSync(root);
+    dirents = fs.readdirSync(root, { withFileTypes: true });
   } catch {
     return "misc";
   }
+  const entries = dirents.map((d) => d.name);
   const has = (name) => entries.includes(name);
   const countExt = (...exts) => entries.filter((n) => exts.some((e) => n.toLowerCase().endsWith(e))).length;
 
@@ -101,7 +125,15 @@ function classify(root) {
   const docs = countExt(".md", ".mdx", ".tex", ".txt", ".rst");
   if (docs >= 3 && docs / Math.max(1, entries.length) > 0.3) return "doc";
   if (pkg) return "fe";
-  return "misc";
+  return depth > 0 ? byFolders(root, dirents, depth) : "misc";
+}
+
+// Only a real project root (one with a marker, found by findRoot) is worth searching below. A session
+// started in a plain folder, or in the home folder, is left alone: walking those could be slow and could
+// set off macOS's prompts for other apps' data.
+function folderDepth(root) {
+  if (root === os.homedir()) return 0;
+  return ROOT_MARKERS.some((m) => fs.existsSync(path.join(root, m))) ? FOLDER_DEPTH : 0;
 }
 
 export function detectProject(cwd, overrides = {}) {
@@ -111,7 +143,7 @@ export function detectProject(cwd, overrides = {}) {
   let type = overrides[root];
   if (!PROJECT_TYPES.includes(type)) {
     try {
-      type = classify(root);
+      type = classify(root, folderDepth(root));
     } catch {
       type = "misc";
     }

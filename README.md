@@ -64,7 +64,7 @@ node scripts/hooks.mjs install --project /path/to/project
 | 文档 / 写作 | 独眼 | 便利贴 Docs |
 | 其他 | 斑点豆 | 铭牌 Other |
 
-类型按项目的依赖和文件自动判断。认错了可以在项目根目录放一个 `.agent-board.json`，写 `{"type": "fe"}`，可选值 `fe` `be` `da` `ops` `mo` `doc` `misc`，顺序同上表。
+类型按项目的依赖和文件自动判断。根目录第一层看不出来时（比如每个作业一个文件夹的课程仓库），按子文件夹里最多的那种算。认错了可以在项目根目录放一个 `.agent-board.json`，写 `{"type": "fe"}`，可选值 `fe` `be` `da` `ops` `mo` `doc` `misc`，顺序同上表。
 
 ### 控制台
 
