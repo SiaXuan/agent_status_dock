@@ -86,7 +86,7 @@
     }
   }
 
-  // ---------- hover explanations: instant, and kept inside this small window ----------
+  // ---------- hover details: instant, and kept inside this small window ----------
   const tipEl = $("tip");
   function tip(node, text) { node.dataset.tip = text; }
   let tipFor = null;
@@ -112,12 +112,12 @@
   const clock = (ms) => new Date(ms).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
   const ago = (ms) => { const m = Math.round(ms / 60000); return m < 1 ? "刚刚" : m < 60 ? `${m} 分钟前` : `${Math.floor(m / 60)} 小时 ${m % 60} 分前`; };
 
-  // What each slice of the cost-mix bar is, in plain words.
+  // The slices of the cost-mix bar.
   const MIX = [
-    ["out", "输出", "模型写的回复、代码和思考"],
-    ["cr", "缓存读取", "每轮重读的对话和文件"],
-    ["cw", "缓存写入", "新进上下文的内容"],
-    ["in", "输入", "没走缓存的输入"],
+    ["out", "输出"],
+    ["cr", "缓存读取"],
+    ["cw", "缓存写入"],
+    ["in", "输入"],
   ];
   const SHORT = { out: "输出", cr: "缓存读", cw: "缓存写", in: "输入" };
   $("legend").replaceChildren(...MIX.map(([k]) => {
@@ -130,8 +130,6 @@
     return it;
   }));
 
-  tip($("info"), "转圈 干活 · … 思考 · ? 等回复 · ! 等批准\n✓ 完成 · z 睡着 · × 出错 · ≋ 压缩");
-  tip($("apiTag"), "按 API 价格折算，不是套餐扣费");
 
   // ---------- plan usage ring, cost lines, hourly bars, cost mix ----------
   function setRing(arc, circ, frac, level) {
@@ -164,7 +162,7 @@
       $("winMain").textContent = b ? fmtLeft(b.end - now) : "--";
       $("winSub").textContent = b ? "后重置" : "未开始";
       $("pillLeft").textContent = b ? fmtLeft(b.end - now) : "--";
-      tip($("winRing"), b ? `约 ${clock(b.end)} 重置` : "最近 5 小时没有用量");
+      tip($("winRing"), b ? `${clock(b.end)} 重置` : "没有用量");
     }
     if (!usage) return;
     const t = usage.today;
@@ -193,10 +191,10 @@
     const tok = { out: t.out, cr: t.cr, cw: t.cw, in: t.in };
     const total = by.out + by.cr + by.cw + by.in || 1;
     const split = $("split");
-    MIX.forEach(([k, name, what], i) => {
+    MIX.forEach(([k, name], i) => {
       const pct = Math.round((by[k] / total) * 100);
       split.children[i].style.width = (by[k] / total) * 100 + "%";
-      const text = `${name} ${fmtCost(by[k])} · ${fmtTokens(tok[k])} tokens\n${what}`;
+      const text = `${name} ${fmtCost(by[k])} · ${fmtTokens(tok[k])} tokens`;
       tip(split.children[i], text);
       tip($("lg-" + k).parentNode, text);
       $("lg-" + k).textContent = pct + "%";
