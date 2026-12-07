@@ -17,10 +17,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const DEBUG = Boolean(process.env.AGENT_BOARD_DEBUG) || process.argv.includes("--agent-board-debug");
 const UI_STATE_PATH = path.join(CONFIG_DIR, "ui-state.json");
 const MINI_H = 32;
-const STATE_LABEL = {
-  spawn: "刚上线", idle: "待命", think: "思考中", busy: "干活中", wait: "等你回复", alert: "等你批准",
-  compact: "压缩上下文", done: "完成了", sleep: "睡着了", faint: "出错了", leave: "下线", bg: "后台运行中",
-};
+const APP_NAME = "Agent Status Dock";
 
 const overlays = new Map(); // displayId -> { win, display, cursor }
 let primaryId = null;
@@ -660,7 +657,7 @@ function trayIcon() {
 
 function createTray() {
   tray = new Tray(trayIcon());
-  tray.setToolTip("Agent Board");
+  tray.setToolTip(APP_NAME);
   // Left click toggles the console; the menu lives on right click.
   tray.on("click", () => setConsoleMode(settings.consoleMode === "full" ? "mini" : "full"));
   tray.on("right-click", () => tray.popUpContextMenu(freshMenu()));
@@ -682,7 +679,7 @@ function setHooks(agent, on) {
     if (on) installHooks(agent, loadConfig());
     else uninstallHooks(agent);
   } catch (err) {
-    dialog.showErrorBox(on ? "接入失败" : "断开失败", err.message);
+    dialog.showErrorBox(on ? "连接失败" : "断开失败", err.message);
   }
   hookState[agent] = hooksInstalled(agent);
   refreshTray();
@@ -703,23 +700,10 @@ function refreshTray() {
   // macOS shows the title next to the icon; Windows has no tray title, so the tooltip carries it too.
   const note = trayError || (attention ? `${attention} 个等你处理` : "");
   tray.setTitle(trayError ? ` ${trayError}` : attention ? ` ${attention}` : "");
-  tray.setToolTip(note ? `Agent Board · ${note}` : "Agent Board");
-  const sessionItems = list.length
-    ? list.map((s) => ({
-        label: `${s.state === "alert" ? "❗" : s.state === "wait" ? "❓" : "•"} ${s.project} — ${STATE_LABEL[s.state] || s.state}`,
-        click: () => openProject(s.cwd),
-      }))
-    : [{ label: "还没有 agent 会话", enabled: false }];
-  const cfg = loadConfig();
-  const mode = settings.consoleMode;
+  tray.setToolTip(note ? `${APP_NAME} · ${note}` : APP_NAME);
+  // Sessions live in the console, and the console folds with its own button (or a click on the tray icon),
+  // so the menu holds only settings.
   trayMenu = Menu.buildFromTemplate([
-    { label: `Agent Board · ${list.length} 个会话`, enabled: false },
-    ...sessionItems,
-    { type: "separator" },
-    { label: "展开控制台", type: "radio", checked: mode === "full", click: () => setConsoleMode("full") },
-    { label: "收成小条", type: "radio", checked: mode === "mini", click: () => setConsoleMode("mini") },
-    { label: "隐藏控制台", type: "radio", checked: mode === "hidden", click: () => setConsoleMode("hidden") },
-    { type: "separator" },
     {
       label: "勿扰模式",
       type: "checkbox",
@@ -744,7 +728,7 @@ function refreshTray() {
       },
     },
     {
-      label: "靠右排队",
+      label: "靠右排列",
       type: "checkbox",
       checked: settings.align,
       click: (item) => {
@@ -753,14 +737,15 @@ function refreshTray() {
         for (const o of overlays.values()) send(o.win, "settings", settings);
       },
     },
-    { label: "桌宠回到默认位置", click: resetHomes },
+    { label: "重置桌宠位置", click: resetHomes },
     { type: "separator" },
-    { label: "接入 Claude Code", type: "checkbox", checked: hookState.claude, click: (item) => setHooks("claude", item.checked) },
-    { label: "接入 Codex", type: "checkbox", checked: hookState.codex, click: (item) => setHooks("codex", item.checked) },
+    { label: "连接 Claude Code", type: "checkbox", checked: hookState.claude, click: (item) => setHooks("claude", item.checked) },
+    { label: "连接 Codex", type: "checkbox", checked: hookState.codex, click: (item) => setHooks("codex", item.checked) },
+    { type: "separator" },
     // Only the packaged app can be a login item; under `pnpm start` it would register Electron itself.
     ...(app.isPackaged
       ? [{
-          label: "开机自动启动",
+          label: process.platform === "darwin" ? "登录时打开" : "开机时启动",
           type: "checkbox",
           checked: openAtLogin,
           click: (item) => {
@@ -769,8 +754,8 @@ function refreshTray() {
           },
         }]
       : []),
-    { label: `Hook 地址 127.0.0.1:${cfg.port}`, enabled: false },
     { label: "打开配置文件夹", click: () => shell.openPath(CONFIG_DIR) },
-    { label: "退出", click: () => app.quit() },
+    { type: "separator" },
+    { label: `退出 ${APP_NAME}`, click: () => app.quit() },
   ]);
 }
