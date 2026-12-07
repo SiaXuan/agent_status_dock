@@ -118,6 +118,7 @@
         setConsoleMode(m) { consoleMode = m; console.log("[mock] console", m); listeners.settings.forEach((cb) => cb({ consoleMode })); },
         consoleDrag() {},
         consoleMiniWidth(w) { console.log("[mock] pill width", w); },
+        openMenu(x, y) { console.log("[mock] menu at", x, y); },
         ready() {
           setTimeout(() => {
             listeners.world.forEach((cb) => cb({ displayId: 1, primary: true, origin: { x: 0, y: 0 }, displays: [{ id: 1, x: 0, y: 0, w: window.innerWidth, h: window.innerHeight }] }));

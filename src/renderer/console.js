@@ -303,7 +303,7 @@
     const pill = $("pill");
     let start = null;
     pill.addEventListener("pointerdown", (e) => {
-      if (e.target.closest(".chip.go")) return;
+      if (e.button !== 0 || e.target.closest(".chip.go")) return;
       start = { x: e.screenX, y: e.screenY, moved: false };
       pill.setPointerCapture(e.pointerId);
       if (bridge.consoleDrag) bridge.consoleDrag("start", 0, 0);
@@ -353,6 +353,12 @@
   }
 
   $("toMini").addEventListener("click", () => bridge.setConsoleMode("mini"));
+  // The app menu, also reachable from the tray icon (which a full menu bar can hide behind the notch).
+  $("menu").addEventListener("click", () => {
+    const r = $("menu").getBoundingClientRect();
+    bridge.openMenu(Math.round(r.left), Math.round(r.bottom + 4));
+  });
+  $("pill").addEventListener("contextmenu", (e) => { e.preventDefault(); bridge.openMenu(e.clientX, e.clientY); });
   bridge.onState((l) => { sessions = l; renderAll(); });
   if (bridge.onUsage) bridge.onUsage((u) => { usage = u; renderAll(); });
   bridge.onSettings((s) => { if (s && s.consoleMode) setMode(s.consoleMode); });

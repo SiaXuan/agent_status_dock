@@ -239,6 +239,12 @@ function wireIpc() {
     else if (msg.phase === "move" && consoleDragOrigin) consoleWin.setPosition(Math.round(consoleDragOrigin[0] + num(msg.dx)), Math.round(consoleDragOrigin[1] + num(msg.dy)));
     else if (msg.phase === "end") consoleDragOrigin = null;
   });
+  // The console's menu button (and a right click on the pill) opens the tray menu at that spot.
+  ipcMain.on("open-menu", (e, at) => {
+    if (!isConsole(e) || !tray) return;
+    const x = Math.round(num(at && at.x)), y = Math.round(num(at && at.y));
+    freshMenu().popup({ window: consoleWin, x, y });
+  });
   ipcMain.on("console-mini-width", (e, width) => {
     if (!isConsole(e) || settings.consoleMode !== "mini") return;
     const b = consoleWin.getBounds();
@@ -657,13 +663,17 @@ function createTray() {
   tray.setToolTip("Agent Board");
   // Left click toggles the console; the menu lives on right click.
   tray.on("click", () => setConsoleMode(settings.consoleMode === "full" ? "mini" : "full"));
-  tray.on("right-click", () => {
-    if (app.isPackaged) openAtLogin = app.getLoginItemSettings().openAtLogin;
-    for (const agent of Object.keys(hookState)) hookState[agent] = hooksInstalled(agent);
-    refreshTray();
-    tray.popUpContextMenu(trayMenu);
-  });
+  tray.on("right-click", () => tray.popUpContextMenu(freshMenu()));
   refreshTray();
+}
+
+// The tray menu with up-to-date checkmarks; the user may have changed login items or hooks elsewhere.
+// Also opened from the console, since the tray icon can end up hidden (behind the notch on a full menu bar).
+function freshMenu() {
+  if (app.isPackaged) openAtLogin = app.getLoginItemSettings().openAtLogin;
+  for (const agent of Object.keys(hookState)) hookState[agent] = hooksInstalled(agent);
+  refreshTray();
+  return trayMenu;
 }
 
 // Adds or removes Agent Board's hooks in the agent's global settings (same as `pnpm hooks:install`).

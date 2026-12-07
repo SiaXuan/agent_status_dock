@@ -68,6 +68,9 @@ body.mini .panel { display: none; }
 .bar { display: flex; align-items: center; gap: 8px; padding: 9px 8px 6px 12px; -webkit-app-region: drag; }
 .spacer { flex: 1; }
 .chips { display: flex; gap: 8px; align-items: center; -webkit-app-region: no-drag; }
+/* With many states at once the chips wrap onto a second line instead of pushing the buttons out. */
+.bar .chips { flex: 0 1 auto; min-width: 0; flex-wrap: wrap; row-gap: 4px; }
+.bar .info, .bar .icon { flex: none; }
 .chip { display: inline-flex; align-items: center; gap: 3px; font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--ink); cursor: default; }
 .chip.go { cursor: pointer; }
 /* State badge: a symbol, not a color. Only the two "needs you" states are filled. */
@@ -103,6 +106,7 @@ body.mini .panel { display: none; }
   font-size: 18px; line-height: 1; width: 26px; height: 22px; border-radius: 6px; cursor: pointer;
 }
 .icon:hover { background: var(--soft); }
+.icon svg { width: 16px; height: 16px; display: block; margin: auto; fill: currentColor; }
 
 .hero { display: flex; gap: 12px; align-items: center; margin: 2px 10px 8px; padding: 10px; background: var(--soft); border-radius: 12px; }
 .ring-wrap { position: relative; width: 64px; height: 64px; flex: none; }

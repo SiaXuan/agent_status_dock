@@ -31,4 +31,5 @@ contextBridge.exposeInMainWorld("board", {
   setConsoleMode: (mode) => ipcRenderer.send("console-mode", mode),
   consoleDrag: (phase, dx, dy) => ipcRenderer.send("console-drag", { phase, dx, dy }),
   consoleMiniWidth: (width) => ipcRenderer.send("console-mini-width", width),
+  openMenu: (x, y) => ipcRenderer.send("open-menu", { x, y }),
 });
